@@ -1335,7 +1335,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 (script.functionParams?.takeIf { it.isNotEmpty() }
                     ?: script.eventTarget.split(",").map { it.trim() }.filter { it.isNotEmpty() }).toSet()
             } else emptySet()
-            val allVisible = globalNames + localNames + funcParams
+            // «i» — счётчик блока «Цикл (повторить)», движок задаёт его сам.
+            val allVisible = globalNames + localNames + funcParams + "i"
             val simNames = mutableSetOf<String>()
 
             fun checkBlock(block: BlockDef, idx: Int) {

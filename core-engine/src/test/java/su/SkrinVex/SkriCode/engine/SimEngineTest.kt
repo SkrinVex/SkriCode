@@ -1433,4 +1433,37 @@ class SimEngineTest {
         assertEquals("3", state.globalVars["clicks"])
         assertEquals("3", state.objects["text1"]?.label)
     }
+
+    @Test
+    fun collisionVars_useDotDecimal_evenOnRussianLocale() = runBlocking {
+        val saved = java.util.Locale.getDefault()
+        java.util.Locale.setDefault(java.util.Locale.forLanguageTag("ru-RU"))
+        try {
+            val script = Script("c", "Hit", event = ScriptEvent.ON_COLLISION, eventTarget = "a", blocks = listOf(
+                SerializedBlock("set_var", mapOf("name" to "half", "value" to "{collision_x} / 2"))
+            ))
+            val state = SimState(objects = mapOf(
+                "a" to SimObject(name = "a", x = 0f, y = 0f, width = 10f, height = 10f, radius = 0f, color = Color.Red),
+                "b" to SimObject(name = "b", x = 12.5f, y = 0f, width = 10f, height = 10f, radius = 0f, color = Color.Red)
+            ))
+            val result = SimEngine.runCollision("c", listOf(script), state, otherName = "b", selfName = "a")
+            assertEquals(6.25, result.globalVars["half"]!!.toDouble(), 0.001)
+        } finally {
+            java.util.Locale.setDefault(saved)
+        }
+    }
+
+    @Test
+    fun sceneSwitchInsideFunction_stopsCallerAndIsReported() = runBlocking {
+        val fn = Script("f", "ToEnd", event = ScriptEvent.FUNCTION, blocks = listOf(
+            SerializedBlock("scene_switch", mapOf("scene" to "End"))
+        ))
+        val main = Script("m", "Main", blocks = listOf(
+            SerializedBlock("call_func", mapOf("name" to "ToEnd", "args" to "", "return_var" to "")),
+            SerializedBlock("set_var", mapOf("name" to "after", "value" to "1"))
+        ))
+        val state = SimEngine.run(listOf(main, fn), emptyList())
+        assertEquals("End", state.pendingSceneSwitch)
+        assertNull("скрипт продолжил работу после перехода", state.globalVars["after"])
+    }
 }

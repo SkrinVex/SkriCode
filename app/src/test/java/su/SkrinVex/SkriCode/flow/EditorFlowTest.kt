@@ -220,4 +220,21 @@ class EditorFlowTest {
         assertFalse("таймер «воскресил» удалённый объект", after.objects.containsKey("junk"))
         assertTrue(after.errors.isEmpty())
     }
+
+    @Test
+    fun loopCounterI_isNotReportedAsUndeclared() {
+        val script = su.SkrinVex.SkriCode.data.Script("s1", "Цикл", blocks = listOf(
+            su.SkrinVex.SkriCode.data.SerializedBlock("for_loop_open", mapOf("count" to "3"), pairId = "f"),
+            su.SkrinVex.SkriCode.data.SerializedBlock("sim_create", mapOf("name" to "box{i}", "x" to "{i} * 100")),
+            su.SkrinVex.SkriCode.data.SerializedBlock("for_loop_close", pairId = "f")
+        ))
+        ProjectRepository.save(ctx, ScriptProject(id = "p7", name = "Цикл",
+            scenes = listOf(su.SkrinVex.SkriCode.data.Scene(id = "s", name = "Сцена", scripts = listOf(script))), activeSceneId = "s"))
+        vm = EditorViewModel(ctx)
+        vm.loadProject("p7")
+        vm.runSim()
+        assertTrue("ошибки валидации: ${vm.state.value.validationErrors}", vm.state.value.validationErrors.isEmpty())
+        pumpUntil { vm.simState.value?.objects?.containsKey("box2") == true }
+        assertEquals(200f, vm.simState.value!!.objects["box2"]!!.x, 0.01f)
+    }
 }

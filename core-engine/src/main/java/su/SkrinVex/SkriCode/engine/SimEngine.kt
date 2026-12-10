@@ -475,17 +475,17 @@ object SimEngine {
             val self  = if (collisionSelf.isNotBlank()) objects[collisionSelf] else null
             vars["collision_other"]    = collisionTarget
             vars["collision_name"]     = collisionTarget
-            vars["collision_x"]        = other?.x?.let { "%.1f".format(it) } ?: "0"
-            vars["collision_y"]        = other?.y?.let { "%.1f".format(it) } ?: "0"
-            vars["collision_width"]    = other?.width?.let { "%.1f".format(it) } ?: "0"
-            vars["collision_height"]   = other?.height?.let { "%.1f".format(it) } ?: "0"
-            vars["collision_rotation"] = other?.rotation?.let { "%.1f".format(it) } ?: "0"
+            vars["collision_x"]        = other?.x?.let { fmt1(it) } ?: "0"
+            vars["collision_y"]        = other?.y?.let { fmt1(it) } ?: "0"
+            vars["collision_width"]    = other?.width?.let { fmt1(it) } ?: "0"
+            vars["collision_height"]   = other?.height?.let { fmt1(it) } ?: "0"
+            vars["collision_rotation"] = other?.rotation?.let { fmt1(it) } ?: "0"
             vars["collision_self"]          = collisionSelf
-            vars["collision_self_x"]        = self?.x?.let { "%.1f".format(it) } ?: "0"
-            vars["collision_self_y"]        = self?.y?.let { "%.1f".format(it) } ?: "0"
-            vars["collision_self_width"]    = self?.width?.let { "%.1f".format(it) } ?: "0"
-            vars["collision_self_height"]   = self?.height?.let { "%.1f".format(it) } ?: "0"
-            vars["collision_self_rotation"] = self?.rotation?.let { "%.1f".format(it) } ?: "0"
+            vars["collision_self_x"]        = self?.x?.let { fmt1(it) } ?: "0"
+            vars["collision_self_y"]        = self?.y?.let { fmt1(it) } ?: "0"
+            vars["collision_self_width"]    = self?.width?.let { fmt1(it) } ?: "0"
+            vars["collision_self_height"]   = self?.height?.let { fmt1(it) } ?: "0"
+            vars["collision_self_rotation"] = self?.rotation?.let { fmt1(it) } ?: "0"
         }
 
         val localTables = script.localTables.orEmpty().associate { it.name to it.entries.toMutableMap() }
@@ -1182,6 +1182,9 @@ object SimEngine {
                         if (inst.returnVar.isNotBlank()) {
                             vars[inst.returnVar] = resultVal
                         }
+                        // Переход на другую сцену внутри функции завершает и вызвавший скрипт,
+                        // иначе переход терялся, а скрипт продолжал работать.
+                        if (sceneSwitchRef[0] != null) return false
                         pc++
                     }
                 }
@@ -1206,6 +1209,9 @@ object SimEngine {
             else -> Color(0xFF4F8EF7)
         }
     }.getOrDefault(Color(0xFF4F8EF7))
+
+    /** Число для системной переменной: всегда с точкой, независимо от языка устройства (иначе «12,5» не разберётся). */
+    private fun fmt1(v: Float): String = String.format(java.util.Locale.ROOT, "%.1f", v)
 
     fun parseHitboxPoints(s: String): List<Pair<Float, Float>> = runCatching {
         s.trim().split(";").mapNotNull { part ->
