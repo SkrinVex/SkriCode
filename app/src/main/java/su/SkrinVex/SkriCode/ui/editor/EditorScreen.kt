@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import su.SkrinVex.SkriCode.block.*
@@ -321,7 +322,8 @@ fun EditorScreen(vm: EditorViewModel, onBack: () -> Unit, onLandscapeNeeded: (Bo
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, "Назад", tint = TextPrim)
                         }
                         Text(state.projectName, color = TextPrim, fontWeight = FontWeight.SemiBold,
-                            fontSize = 16.sp, modifier = Modifier.weight(1f).padding(horizontal = 4.dp), maxLines = 1)
+                            fontSize = 16.sp, modifier = Modifier.weight(1f).padding(horizontal = 4.dp), maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
                         val canUndo by vm.canUndo.collectAsState()
                         val canRedo by vm.canRedo.collectAsState()
                         IconButton(onClick = vm::undo, enabled = canUndo) {
@@ -352,9 +354,6 @@ fun EditorScreen(vm: EditorViewModel, onBack: () -> Unit, onLandscapeNeeded: (Bo
                         IconButton(onClick = { showLocationEditor = true }) {
                             Icon(Icons.Default.Map, "Редактор локации", tint = TextSec)
                         }
-                        IconButton(onClick = { showBackpack = true }) {
-                            Icon(Icons.Default.Backpack, "Рюкзак", tint = TextSec)
-                        }
                         Box {
                             IconButton(onClick = { showMoreMenu = true }) {
                                 Icon(Icons.Default.MoreVert, "Ещё", tint = TextSec)
@@ -364,6 +363,11 @@ fun EditorScreen(vm: EditorViewModel, onBack: () -> Unit, onLandscapeNeeded: (Bo
                                 onDismissRequest = { showMoreMenu = false },
                                 containerColor = Surface2
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text("Рюкзак", color = TextPrim) },
+                                    leadingIcon = { Icon(Icons.Default.Backpack, null, tint = TextSec) },
+                                    onClick = { showMoreMenu = false; showBackpack = true }
+                                )
                                 DropdownMenuItem(
                                     text = { Text("Настройки проекта", color = TextPrim) },
                                     leadingIcon = { Icon(Icons.Default.Tune, null, tint = TextSec) },
