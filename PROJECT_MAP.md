@@ -33,26 +33,29 @@ SkriCode/
 - `su.SkrinVex.SkriCode.block.BuiltinBlocks`: Реестр определений всех блоков (`BlockDef`), параметров (`BlockParam`), категорий (`BlockCategory`) и их визуального представления.
 - `su.SkrinVex.SkriCode.block.BlockRegistry`: Фабрика блоков по их строковому типу `type`.
 - `su.SkrinVex.SkriCode.engine.compiler.BlockCompiler`: Компилятор AST блоков (`BlockDef`) в плоский список байткод-инструкций `CompiledBlock` с вычислением прыжков циклов и условий.
-- `su.SkrinVex.SkriCode.engine.SimEngine`: Главный интерпретатор симуляции. Обрабатывает запуск скриптов, события (ON_START, ON_TAP, ON_HOLD, ON_COLLISION), задержки (`delay`), слияние состояний (`buildMergedState`), слежение камеры (`tickCamera`) и управление джойстиком (`tickJoysticks`).
+- `su.SkrinVex.SkriCode.engine.SimEngine`: Главный интерпретатор симуляции. Обрабатывает запуск скриптов, события (ON_START, ON_TAP, ON_HOLD, ON_COLLISION), слияние состояний (`buildMergedState`), слежение камеры (`tickCamera`) и управление джойстиком (`tickJoysticks`). В `executeCompiled` остаётся только управление потоком (переходы, циклы, ожидания, `return`, смена сцены, вызов функций).
+- `su.SkrinVex.SkriCode.engine.Exec*.kt`: обработчики остальных инструкций — `ExecObjects` (объекты), `ExecPhysics` (физика), `ExecEffects` (анимация, частицы, камера, тряска/вспышка), `ExecData` (переменные, таблицы, сохранения), `ExecSound` (звук). Все они — extension-функции над `ExecContext` (состояние одного прогона скрипта). Новую инструкцию без управления потоком добавляйте в подходящий `Exec*.kt`.
 - `su.SkrinVex.SkriCode.engine.PhysicsWorld`: Физический движок (SAT-коллизии для выпуклых полигонов и кругов, гравитация, упругость, импульсы, фильтрация игнорируемых коллизий `collisionIgnore` с поддержкой `#тег`).
 - `su.SkrinVex.SkriCode.engine.ParticleSystem`: Движок частиц, эмиттеров, покадровой спрайтовой анимации, тряски экрана (`ScreenShake`) и вспышек (`ScreenFlash`).
 - `su.SkrinVex.SkriCode.engine.ExprEval`: Парсер и вычислитель математических и логических выражений. Поддерживает переменные `{var}`, таблицы `{tbl.key}`, константы экрана (`$screenLeft`, `$screenTop` и т.д.), функции, строки и числа.
 - `su.SkrinVex.SkriCode.ui.sim.SimulationScreen`: Compose Canvas компонент для отрисовки состояния `SimState` на экране.
 
 ### 2.2 `:app` (IDE SkriCode)
-- `su.SkrinVex.SkriCode.ui.home.HomeScreen`: Главный экран со списком проектов, справочником блоков, импортом/экспортом архивов проектов `.skri`.
+- `su.SkrinVex.SkriCode.ui.home.HomeScreen`: Главный экран со списком проектов, справочником блоков, импортом/экспортом архивов проектов `.skripts` (ZIP: `project.json` + `sprites/` + `sounds/`).
 - `su.SkrinVex.SkriCode.ui.editor.EditorScreen`: Главный визуальный редактор блоков активного скрипта:
   - Сворачивание / разворачивание блоков (`_collapsedBlocks`).
   - Парные блоки (`if_open`/`if_close`, `for_loop_open`/`for_loop_close`, `wait_open`/`wait_close`).
   - Централизованное удаление блоков по `blockId` (включая связанные парные блоки).
   - Выбор переменных, тегов, объектов, цветов, выражений.
-- `su.SkrinVex.SkriCode.ui.editor.EditorViewModel`: Управление состоянием редактора (`EditorState`), сохранение в `ProjectRepository`, запуск превью симуляции с 60 FPS физическим циклом.
+  - Файлы редактора: `EditorScreen.kt` (каркас экрана), `ScriptPanels.kt` (вкладки/меню/выбор события скриптов), `BlockCards.kt` (карточки блоков), `BlockContents.kt` (тела составных блоков: if, циклы, физика, анимация, modify), `BlockParamControls.kt` (переключатели и чипы параметров), `BlockPicker.kt` (палитра блоков), `SceneTabs.kt`, `EditorSettingsDialogs.kt`.
+- `su.SkrinVex.SkriCode.ui.editor.EditorViewModel`: Управление состоянием редактора (`EditorState`), автосохранение в `ProjectRepository` (debounce 500 мс), undo/redo (`UndoHistory`), запуск превью симуляции с 60 FPS физическим циклом.
+- `su.SkrinVex.SkriCode.ui.editor.UndoHistory`: История отмены. Снимок — содержимое проекта (сцены со скриптами и объектами, глобальные переменные/теги/таблицы); выбор сцены/скрипта и прогоны симуляции шагами не считаются, быстрые правки (< 600 мс) склеиваются.
 - `su.SkrinVex.SkriCode.ui.editor.LocationEditorScreen`: Визуальный редактор расстановки объектов на карте сцены.
 - `su.SkrinVex.SkriCode.ui.editor.PositionPickerScreen`: Полноэкранный пикер координат (X, Y).
 - `su.SkrinVex.SkriCode.ui.editor.HitboxEditorScreen`: Интерактивный редактор полигональных хитбоксов для объектов.
 - `su.SkrinVex.SkriCode.ui.editor.SpriteAnimationEditorScreen`: Редактор нарезки и предпросмотра спрайт-листов.
 - `su.SkrinVex.SkriCode.ui.expr.ExpressionEditorScreen`: Полноэкранный редактор формул и выражений.
-- `su.SkrinVex.SkriCode.export.ExportManager`: Утилита сборки автономного APK из шаблона `runtime.apk` с внедрением `project.json` и переподписью APK.
+- `su.SkrinVex.SkriCode.build.ApkBuilder`: Сборка автономного APK из шаблона `runtime.apk`: патч packageName/версии в бинарном манифесте, внедрение зашифрованного `project.dat`, переподпись.
 
 ### 2.3 `:app-runtime` (Standalone APK Runner)
 - Легковесный шаблон приложения, собирающийся в `assets/runtime.apk`.
@@ -62,6 +65,14 @@ SkriCode/
 
 ## 3. Модели данных проекта
 
+### Хранение и формат файлов
+
+- Модели — `data/ProjectModels.kt` (`@Serializable`, kotlinx.serialization). Вся (де)сериализация проекта идёт через `data/ProjectJson` — репозиторий, экспорт/импорт, `ApkBuilder` и runtime используют один кодек.
+- В каждом файле проекта есть `schemaVersion`. `data/ProjectMigrations` поднимает сырой JSON до текущей версии **до** разбора в модель. Файлы без `schemaVersion` — это v1 (всё, что писалось через Gson до 2.3).
+- После разбора вызывается `normalize()`: ≥1 сцена, у каждой сцены ≥1 скрипт, корректный `activeSceneId`, локальные переменные не дублируют глобальные.
+- **Правило:** новое поле с значением по умолчанию можно добавлять без миграции. Переименование, удаление или смена смысла поля — новая версия схемы + шаг в `ProjectMigrations` + тест с образцом старого файла в `core-engine/src/test/resources/fixtures/`.
+- Строки с историческим именем «SkriPts» (соли шифрования, имена SharedPreferences, плейсхолдер пакета runtime-шаблона, алиас ключа подписи) **не переименовывать** — от них зависят уже сохранённые данные и сборка APK.
+
 ### Иерархия проекта (`ScriptProject`):
 ```text
 ScriptProject
@@ -69,6 +80,7 @@ ScriptProject
 │   ├── Script (Скрипты: event, eventTarget, blocks)
 │   │   └── BlockDef (Блоки: id, type, params, children, pairId)
 │   └── LocationObject (Объекты сцены)
+├── schemaVersion (версия формата файла)
 ├── ProjectVar (Глобальные переменные: name, value, scope)
 ├── ProjectTag (Теги: name, color, scope)
 ├── ProjectTable (Таблицы ключ-значение)
@@ -156,7 +168,15 @@ ScriptProject
 
 # 4. Прогон конкретного теста SimEngine:
 ./gradlew :core-engine:testDebugUnitTest --tests "su.SkrinVex.SkriCode.engine.SimEngineTest"
+
+# 5. Сквозные сценарии IDE (Robolectric: создание проекта через UI, редактор + симуляция, экспорт/импорт, undo):
+./gradlew :app:testDebugUnitTest
 ```
+
+Где какие тесты:
+- `core-engine/src/test/...` — движок, компилятор блоков, выражения, физика, частицы, `normalize()`, миграции формата (`ProjectMigrationsTest` на реальных файлах из прошлых версий).
+- `app/src/test/.../CreateProjectFlowTest` — UI-сценарий создания проекта (запускает `MainActivity`).
+- `app/src/test/.../flow/*` — `EditorFlowTest` (блок → автосохранение → симуляция, undo/redo), `ProjectIOTest` (архивы `.skripts`), `UndoHistoryTest`.
 
 > [!TIP]
 > При изменении `:core-engine` или `:app-runtime` перед сборкой `:app:assembleDebug` **всегда** запускайте задачу `:app-runtime:copyRuntimeApk`, чтобы в assets IDE попал свежий рантайм.

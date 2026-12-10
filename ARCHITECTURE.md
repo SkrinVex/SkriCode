@@ -1,8 +1,8 @@
-# SkriPts — Архитектура проекта
+# SkriCode — Архитектура проекта
 
 ## 📋 Обзор проекта
 
-**SkriPts** — это визуальный конструктор интерактивных 2D-симуляций для Android. Проект позволяет создавать игры, анимации и интерактивные приложения без написания кода, используя блочную систему программирования.
+**SkriCode** (ранее SkriPts) — это визуальный конструктор интерактивных 2D-симуляций для Android. Проект позволяет создавать игры, анимации и интерактивные приложения без написания кода, используя блочную систему программирования.
 
 ### Цели проекта
 - ✅ Удобный визуальный редактор блоков
@@ -22,42 +22,43 @@
 
 ```
 SkriCode/
-├── core-engine/                # Единый модуль движка (Pure Kotlin / Android)
+├── core-engine/                # Движок и данные, общие для IDE и runtime
 │   └── src/main/java/su/SkrinVex/SkriCode/
-│       ├── block/              # Блочная система и встроенные блоки
-│       │   ├── Block.kt        # Определение блока, параметры и категории
-│       │   ├── BlockRegistry.kt # Регистрация и метаданные блоков для редактора
-│       │   └── BuiltinBlocks.kt # Фабрика встроенных блоков
+│       ├── block/              # Блочная система: Block.kt, BlockRegistry.kt, BuiltinBlocks.kt
+│       ├── data/               # Модели и хранение проекта
+│       │   ├── ProjectModels.kt      # @Serializable модели: ScriptProject, Scene, Script, SerializedBlock…
+│       │   ├── ProjectJson.kt        # Единый кодек (kotlinx.serialization)
+│       │   ├── ProjectMigrations.kt  # Миграции схемы файла (schemaVersion)
+│       │   ├── ProjectRepository.kt  # filesDir/projects/<id>.json, атомарная запись
+│       │   ├── ProjectIO.kt          # Архивы .skripts: экспорт/импорт
+│       │   └── Backpack*, Sprite/SoundRepository
 │       ├── engine/             # Ядро симуляции и физики
-│       │   ├── SimEngine.kt    # Диспетчер событий и интерпретатор байткода
-│       │   ├── EngineModels.kt # Модели состояния: SimObject, SimState, Camera, Particles
-│       │   ├── ParticleSystem.kt # 2D частицы, эмиттеры, анимации спрайтов, шейк/флэш
-│       │   ├── PhysicsWorld.kt # Физический 2D решатель (SAT + Spatial Hashing)
-│       │   ├── SaveCrypto.kt   # Шифрование сохранений с AES-GCM
-│       │   ├── ast/            # AST выражений
-│       │   │   ├── AstExpr.kt  # Узлы AST: Const, Var, Table, BinOp, Func
-│       │   │   └── ExprCompiler.kt # Быстрый парсер и компилятор выражений
-│       │   └── compiler/       # Байткод блоков
-│       │       ├── CompiledBlock.kt # Структуры инструкций виртуальной машины
-│       │       └── BlockCompiler.kt # AOT-компилятор блоков в плоский байткод
-│       └── ui/sim/             # Единый компонент рендеринга симуляции
-│           ├── SimulationScreen.kt # Высокопроизводительный Canvas рендер
-│           └── SimulationViewModel.kt
+│       │   ├── SimEngine.kt    # Запуск скриптов, события, слияние состояний, управление потоком
+│       │   ├── ExecContext.kt  # Состояние одного прогона скрипта
+│       │   ├── ExecObjects/ExecPhysics/ExecEffects/ExecData/ExecSound.kt  # Обработчики инструкций
+│       │   ├── EngineModels.kt # SimObject, SimState, Camera, Particles
+│       │   ├── ParticleSystem.kt, PhysicsWorld.kt, SaveCrypto.kt, ExprEval.kt
+│       │   ├── ast/            # AST и компилятор выражений
+│       │   └── compiler/       # CompiledBlock + BlockCompiler (блоки → плоский байткод)
+│       └── ui/sim/SimulationScreen.kt  # Canvas-рендер симуляции
 │
-├── app/src/main/               # Основное приложение (Редактор + IDE)
-│   └── java/su/SkrinVex/SkriCode/
-│       ├── MainActivity.kt     # Навигация и экран редактора
-│       ├── data/               # ProjectRepository, SoundRepository, SpriteRepository
-│       └── ui/                 # UI редактора блоков, сцен, хитбоксов, выражений
-│           ├── editor/         # BlockCard, BlockList, ChildBlockRow
-│           ├── home/           # HomeScreen, HelpSheet (Справка)
-│           ├── expr/           # ExpressionEditorDialog, TableEditor
-│           └── resources/      # Редактор спрайтов, звуков и экспорт APK
+├── app/                        # IDE
+│   └── src/main/java/su/SkrinVex/SkriCode/
+│       ├── MainActivity.kt     # Навигация home → resources → editor → sim
+│       ├── build/ApkBuilder.kt # Сборка автономного APK из runtime.apk
+│       └── ui/
+│           ├── home/           # Список проектов, импорт/экспорт
+│           ├── editor/         # EditorScreen + ScriptPanels, BlockCards, BlockContents,
+│           │                   # BlockParamControls, BlockPicker, SceneTabs, EditorSettingsDialogs,
+│           │                   # EditorViewModel, UndoHistory, редакторы локации/хитбоксов/анимаций
+│           ├── expr/           # Редактор выражений и таблиц
+│           ├── backpack/       # Рюкзак
+│           └── resources/      # Спрайты, звуки, экспорт APK
 │
-└── app-runtime/                # Модуль standalone рантайма игр
-    └── src/main/java/su/SkrinVex/SkriPts/
-        ├── MainActivity.kt     # Облегчённый лончер автономной игры
-        └── data/               # Загрузчик упакованного JSON проекта
+└── app-runtime/                # Шаблон автономного приложения (собирается в app/src/main/assets/runtime.apk)
+    └── src/main/java/su/SkrinVex/SkriPts/runtime/   # Пакет с историческим именем — плейсхолдер для ApkBuilder
+        ├── RuntimeActivity.kt  # Загрузка зашифрованного project.dat
+        └── RuntimeViewModel.kt # Запуск сцен через SimEngine
 ```
 
 ---
@@ -225,7 +226,7 @@ data class BlockDef(
 
 ### Типы событий
 
-1. **ScriptEvent.SETUP** — выполняется один раз при старте
+1. **ScriptEvent.ON_START** — выполняется один раз при старте
 2. **ScriptEvent.TICK** — каждый кадр (60 FPS)
 3. **ScriptEvent.TAP** — тап по объекту
 4. **ScriptEvent.HOLD** — удержание объекта
@@ -261,33 +262,38 @@ suspend fun tick() {
 
 ## 💾 Сохранение данных
 
-### Формат проекта (.skripts)
+### Формат проекта
 
-JSON с шифрованием (опционально):
+Проект хранится как `filesDir/projects/<id>.json`; экспорт — ZIP-архив `.skripts`
+(`project.json` в конверте `{formatVersion, appVersion, project}` + папки `sprites/`, `sounds/`).
 
 ```json
 {
   "id": "uuid",
   "name": "Мой проект",
+  "schemaVersion": 2,
+  "activeSceneId": "scene1",
   "scenes": [
     {
       "id": "scene1",
-      "name": "Главная сцена",
+      "name": "Сцена 1",
       "scripts": [
-        {
-          "id": "script1",
-          "name": "Инициализация",
-          "event": "SETUP",
-          "blocks": [...]
-        }
-      ]
+        { "id": "script1", "name": "Скрипт 1", "event": "ON_START", "blocks": [ ... ] }
+      ],
+      "locationBlocks": [ ... ]
     }
   ],
-  "variables": [...],
-  "tables": [...],
-  "sprites": [...]
+  "globalVars": [ ... ],
+  "globalTags": [ ... ],
+  "globalTables": [ ... ],
+  "sprites": [ ... ],
+  "sounds": [ ... ]
 }
 ```
+
+Чтение: `ProjectJson.decode` → `ProjectMigrations.migrate` (сырой JSON поднимается до текущей
+`schemaVersion`) → модель → `normalize()`. Файлы без `schemaVersion` считаются v1.
+Как добавлять изменения формата — см. PROJECT_MAP.md, раздел «Хранение и формат файлов».
 
 ### Шифрование (SaveCrypto.kt)
 
@@ -368,9 +374,9 @@ JSON с шифрованием (опционально):
 - [ ] Библиотека готовых проектов
 
 ### Среднесрочные цели (v2.0)
-- [ ] Анимация спрайтов
-- [ ] Частицы
-- [ ] Улучшенная камера (зум, тряска)
+- [x] Анимация спрайтов
+- [x] Частицы
+- [x] Улучшенная камера (зум, тряска)
 - [ ] Экспорт в HTML5
 
 ### Долгосрочные цели (v3.0)
@@ -385,8 +391,9 @@ JSON с шифрованием (опционально):
 
 | Файл | Строк | Назначение |
 |------|-------|------------|
-| `SimEngine.kt` | 2000+ | Основной движок симуляции |
-| `EditorScreen.kt` | 2500+ | Редактор блоков |
+| `SimEngine.kt` + `Exec*.kt` | ~1150 + ~1000 | Движок симуляции и обработчики инструкций |
+| `EditorScreen.kt` + соседние файлы `ui/editor` | ~750 + ~3500 | Редактор блоков |
+| `ProjectModels.kt`, `ProjectJson.kt`, `ProjectMigrations.kt` | ~350 | Формат проекта |
 | `BuiltinBlocks.kt` | 600+ | Определения всех блоков |
 | `ExprEval.kt` | 800+ | Вычисление выражений |
 | `SimulationScreen.kt` | 800+ | Рендеринг симуляции |
@@ -395,7 +402,7 @@ JSON с шифрованием (опционально):
 
 ## 🎓 Выводы
 
-**SkriPts** — это амбициозный проект визуального программирования с:
+**SkriCode** — это амбициозный проект визуального программирования с:
 - ✅ Мощной блочной системой (100+ типов блоков)
 - ✅ Полноценным физическим движком
 - ✅ Хорошей производительностью (до 50 объектов @ 60 FPS)
