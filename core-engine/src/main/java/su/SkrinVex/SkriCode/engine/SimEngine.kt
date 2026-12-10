@@ -13,7 +13,6 @@ import su.SkrinVex.SkriCode.data.Script
 import su.SkrinVex.SkriCode.data.ScriptEvent
 import su.SkrinVex.SkriCode.data.SpriteAsset
 import su.SkrinVex.SkriCode.data.deserialize
-import su.SkrinVex.SkriCode.engine.ast.AstExpr
 import su.SkrinVex.SkriCode.engine.ast.ExprCompiler
 import su.SkrinVex.SkriCode.engine.compiler.BlockCompiler
 import su.SkrinVex.SkriCode.engine.compiler.CompiledBlock
@@ -21,9 +20,12 @@ import su.SkrinVex.SkriCode.engine.compiler.CompiledBlock
 object SimEngine {
 
     /** Формат сохранённой таблицы — плоский JSON-объект строка→строка (совместим с прежним Gson). */
-    private val TABLE_SERIALIZER = kotlinx.serialization.builtins.MapSerializer(
+    internal val TABLE_SERIALIZER = kotlinx.serialization.builtins.MapSerializer(
         String.serializer(), String.serializer()
     )
+
+    /** SharedPreferences для блоков «Сохранить/Загрузить». Историческое имя — не менять, там данные игроков. */
+    const val SAVES_PREFS = "skripts_saves"
 
     var appContext: Context? = null
     var projectName: String = ""
@@ -724,11 +726,13 @@ object SimEngine {
         evalScope: ExprScope,
         onUpdate: (() -> Unit)?
     ): Boolean {
-        fun recordError(msg: String) {
-            if (msg.isNotBlank() && msg !in errors && errors.size < 50) {
-                errors += msg
-            }
-        }
+        val ctx = ExecContext(
+            vars, objects, joysticks, tables, log, errors, allowDelay, physicsEnabledRef, setPhysicsEnabled,
+            cameraRef, cameraModifiedRef, sceneSwitchRef, particles, particleEmitters, screenShakeRef,
+            screenFlashRef, backgroundColorRef, clearFocusRef, returnValRef, callDepth, getLatestState,
+            deletedObjects, deletedJoysticks, modifiedFields, evalScope, onUpdate
+        )
+        fun recordError(msg: String) = ctx.recordError(msg)
 
         evalScope.customFuncEvaluator = { name, args, scope ->
             val funcScript = scope.functions[name]
@@ -769,975 +773,64 @@ object SimEngine {
             } else ""
         }
 
-        fun getObjectsByNameOrTag(nameOrTag: String): List<Pair<String, SimObject>> {
-            return getMatchingObjects(nameOrTag, objects)
-        }
-
-        fun getObjectsOrReport(target: String, blockName: String = ""): List<Pair<String, SimObject>> {
-            if (target.isBlank()) {
-                recordError("Не указано имя объекта${if (blockName.isNotBlank()) " (блок $blockName)" else ""}")
-                return emptyList()
-            }
-            val targets = getObjectsByNameOrTag(target)
-            if (targets.isEmpty()) {
-                recordError("Объект «$target» не найден в симуляции")
-            }
-            return targets
-        }
-
-        fun checkSpriteOrReport(spriteName: String, blockName: String = "") {
-            if (spriteName.isNotBlank() && ExprEval.sprites.none { it.name == spriteName }) {
-                recordError("Спрайт «$spriteName» не найден в ресурсах проекта")
-            }
-        }
-
         val loopCounters = mutableMapOf<String, Int>()
         val savedLoopVars = mutableMapOf<String, String?>()
         var pc = 0
 
         while (pc < instructions.size) {
             when (val inst = instructions[pc]) {
-                is CompiledBlock.SetVar -> {
-                    val value = inst.valueExpr.evalString(vars, evalScope)
-                    vars[inst.name] = value
-                    log += "  ${inst.name} = $value"
-                    pc++
-                }
 
-                is CompiledBlock.SetTag -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val rawTags = inst.tagExpr.evalString(vars, evalScope)
-                    val tagsToAdd = rawTags.split(",").map { it.trim().trimStart('#').trim() }.filter { it.isNotBlank() }.toSet()
-                    val targets = getObjectsOrReport(target, "set_tag")
-                    targets.forEach { (name, obj) ->
-                        val newTags = if (tagsToAdd.isNotEmpty()) obj.tags + tagsToAdd else obj.tags
-                        objects[name] = obj.copy(tags = newTags)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("tags")
-                        log += "  Тег ${tagsToAdd.joinToString(", ") { "#$it" }} установлен для «$name»"
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimCreate -> {
-                    val name = inst.nameExpr.evalString(vars, evalScope).trim()
-                    if (name.isNotBlank()) {
-                        val existing = objects[name]
-                        val x = inst.xExpr.evalFloat(vars, evalScope, 0f)
-                        val y = inst.yExpr.evalFloat(vars, evalScope, 0f)
-                        val w = inst.widthExpr.evalFloat(vars, evalScope, 100f).coerceAtLeast(1f)
-                        val h = inst.heightExpr.evalFloat(vars, evalScope, 60f).coerceAtLeast(1f)
-                        val r = inst.radiusExpr.evalFloat(vars, evalScope, 8f).coerceAtLeast(0f)
-                        val cStr = inst.colorExpr.evalString(vars, evalScope)
-                        val col = parseColor(cStr.ifBlank { "#4F8EF7" })
 
-                        objects[name] = SimObject(
-                            name = name, x = x, y = y, width = w, height = h, radius = r, color = col,
-                            tags = if (inst.tags.isNotEmpty()) inst.tags else (existing?.tags ?: emptySet()),
-                            zOrder = inst.zOrder,
-                            tapScriptId = existing?.tapScriptId,
-                            holdScriptId = existing?.holdScriptId,
-                            collisionScriptId = existing?.collisionScriptId,
-                            collisionEndScriptId = existing?.collisionEndScriptId,
-                            physicsBody = existing?.physicsBody,
-                            hitbox = existing?.hitbox ?: Hitbox()
-                        )
-                        deletedObjects.remove(name)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.addAll(setOf("x", "y", "width", "height", "color", "radius", "tags", "hitbox"))
-                        log += "  Объект «$name» ($x, $y) ${w.toInt()}x${h.toInt()}"
-                        onUpdate?.invoke()
-                    } else {
-                        recordError("Блок sim_create: не указано имя создаваемого объекта")
-                    }
-                    pc++
-                }
 
-                is CompiledBlock.SimText -> {
-                    val name = inst.nameExpr.evalString(vars, evalScope).trim()
-                    if (name.isNotBlank()) {
-                        val existing = objects[name]
-                        val text = inst.textExpr.evalString(vars, evalScope)
-                        val x = inst.xExpr.evalFloat(vars, evalScope, 0f)
-                        val y = inst.yExpr.evalFloat(vars, evalScope, 0f)
-                        val w = inst.widthExpr.evalFloat(vars, evalScope, 200f).coerceAtLeast(1f)
-                        val h = inst.heightExpr.evalFloat(vars, evalScope, 40f).coerceAtLeast(1f)
-                        val size = inst.sizeExpr.evalFloat(vars, evalScope, 16f).coerceAtLeast(6f)
-                        val col = parseColor(inst.textColorExpr.evalString(vars, evalScope).ifBlank { "#FFFFFF" })
 
-                        objects[name] = SimObject(
-                            name = name, x = x, y = y, width = w, height = h, radius = 0f,
-                            color = Color.Transparent, textColor = col, label = text, fontSize = size, bold = inst.bold,
-                            tags = if (inst.tags.isNotEmpty()) inst.tags else (existing?.tags ?: emptySet()),
-                            zOrder = inst.zOrder,
-                            tapScriptId = existing?.tapScriptId,
-                            holdScriptId = existing?.holdScriptId,
-                            collisionScriptId = existing?.collisionScriptId,
-                            collisionEndScriptId = existing?.collisionEndScriptId,
-                            physicsBody = existing?.physicsBody,
-                            hitbox = existing?.hitbox ?: Hitbox()
-                        )
-                        deletedObjects.remove(name)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.addAll(setOf("x", "y", "width", "height", "label", "fontSize", "bold", "color", "textColor", "hitbox"))
-                        log += "  Текст «$name»: \"$text\""
-                        onUpdate?.invoke()
-                    } else {
-                        recordError("Блок sim_text: не указано имя текстового объекта")
-                    }
-                    pc++
-                }
 
-                is CompiledBlock.SimSprite -> {
-                    val name = inst.nameExpr.evalString(vars, evalScope).trim()
-                    if (name.isNotBlank()) {
-                        val existing = objects[name]
-                        val sprite = inst.spriteExpr.evalString(vars, evalScope)
-                        checkSpriteOrReport(sprite, "sim_sprite")
-                        val alpha = inst.alphaExpr.evalFloat(vars, evalScope, 1f).coerceIn(0f, 1f)
-                        val spriteAsset = ExprEval.sprites.find { it.name == sprite }
-                        val rawW = inst.widthExpr.evalFloat(vars, evalScope, 0f)
-                        val rawH = inst.heightExpr.evalFloat(vars, evalScope, 0f)
-                        val w = if (rawW > 0f) rawW else (spriteAsset?.width?.toFloat() ?: 100f)
-                        val h = if (rawH > 0f) rawH else (spriteAsset?.height?.toFloat() ?: 100f)
-                        val x = inst.xExpr.evalFloat(vars, evalScope, 0f)
-                        val y = inst.yExpr.evalFloat(vars, evalScope, 0f)
 
-                        objects[name] = SimObject(
-                            name = name, x = x, y = y, width = w.coerceAtLeast(1f), height = h.coerceAtLeast(1f),
-                            radius = 0f, color = Color.Transparent, spriteName = sprite.ifBlank { null },
-                            spriteAlpha = alpha,
-                            tags = if (inst.tags.isNotEmpty()) inst.tags else (existing?.tags ?: emptySet()),
-                            zOrder = inst.zOrder,
-                            tapScriptId = existing?.tapScriptId,
-                            holdScriptId = existing?.holdScriptId,
-                            collisionScriptId = existing?.collisionScriptId,
-                            collisionEndScriptId = existing?.collisionEndScriptId,
-                            physicsBody = existing?.physicsBody,
-                            hitbox = existing?.hitbox ?: Hitbox()
-                        )
-                        deletedObjects.remove(name)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.addAll(setOf("x", "y", "width", "height", "sprite", "spriteAlpha", "hitbox"))
-                        log += "  Спрайт «$name» ($x, $y) ${w.toInt()}x${h.toInt()}"
-                        onUpdate?.invoke()
-                    } else {
-                        recordError("Блок sim_sprite: не указано имя спрайт-объекта")
-                    }
-                    pc++
-                }
 
-                is CompiledBlock.SimButton -> {
-                    val name = inst.nameExpr.evalString(vars, evalScope).trim()
-                    if (name.isNotBlank()) {
-                        val existing = objects[name]
-                        val text = inst.textExpr.evalString(vars, evalScope)
-                        val x = inst.xExpr.evalFloat(vars, evalScope, 0f)
-                        val y = inst.yExpr.evalFloat(vars, evalScope, 0f)
-                        val w = inst.widthExpr.evalFloat(vars, evalScope, 160f).coerceAtLeast(1f)
-                        val h = inst.heightExpr.evalFloat(vars, evalScope, 50f).coerceAtLeast(1f)
-                        val rad = inst.radiusExpr.evalFloat(vars, evalScope, 8f).coerceAtLeast(0f)
-                        val size = inst.sizeExpr.evalFloat(vars, evalScope, 16f).coerceAtLeast(6f)
-                        val col = parseColor(inst.colorExpr.evalString(vars, evalScope).ifBlank { "#4F8EF7" })
-                        val textCol = parseColor(inst.textColorExpr.evalString(vars, evalScope).ifBlank { "#FFFFFF" })
 
-                        objects[name] = SimObject(
-                            name = name, x = x, y = y, width = w, height = h, radius = rad,
-                            color = col, textColor = textCol, label = text, fontSize = size, bold = inst.bold,
-                            tags = if (inst.tags.isNotEmpty()) inst.tags else (existing?.tags ?: emptySet()),
-                            zOrder = inst.zOrder,
-                            tapScriptId = existing?.tapScriptId,
-                            holdScriptId = existing?.holdScriptId,
-                            collisionScriptId = existing?.collisionScriptId,
-                            collisionEndScriptId = existing?.collisionEndScriptId,
-                            physicsBody = existing?.physicsBody,
-                            hitbox = existing?.hitbox ?: Hitbox()
-                        )
-                        deletedObjects.remove(name)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.addAll(setOf("x", "y", "width", "height", "radius", "label", "fontSize", "bold", "color", "textColor", "hitbox"))
-                        log += "  Кнопка «$name»: \"$text\" ($x, $y)"
-                        onUpdate?.invoke()
-                    } else {
-                        recordError("Блок sim_button: не указано имя кнопки")
-                    }
-                    pc++
-                }
 
-                is CompiledBlock.SimTextInput -> {
-                    val name = inst.nameExpr.evalString(vars, evalScope).trim()
-                    if (name.isNotBlank()) {
-                        val existing = objects[name]
-                        val placeholder = inst.placeholderExpr.evalString(vars, evalScope)
-                        val text = inst.initialTextExpr.evalString(vars, evalScope)
-                        val x = inst.xExpr.evalFloat(vars, evalScope, 0f)
-                        val y = inst.yExpr.evalFloat(vars, evalScope, 0f)
-                        val defH = if (inst.multiline) 90f else 52f
-                        val w = inst.widthExpr.evalFloat(vars, evalScope, 260f).coerceAtLeast(1f)
-                        val h = inst.heightExpr.evalFloat(vars, evalScope, defH).coerceAtLeast(1f)
-                        val rad = inst.radiusExpr.evalFloat(vars, evalScope, 8f).coerceAtLeast(0f)
-                        val size = inst.sizeExpr.evalFloat(vars, evalScope, 15f).coerceAtLeast(6f)
-                        val col = parseColor(inst.colorExpr.evalString(vars, evalScope).ifBlank { "#1E293B" })
-                        val textCol = parseColor(inst.textColorExpr.evalString(vars, evalScope).ifBlank { "#FFFFFF" })
-                        val btnTarget = inst.buttonTargetExpr.evalString(vars, evalScope).trim()
-                        val trigger = if (inst.multiline) "button" else inst.trigger
 
-                        if (inst.targetVar.isBlank()) {
-                            recordError("Блок sim_text_input «$name»: не указана переменная для сохранения значения")
-                        }
-                        if (trigger == "button" && btnTarget.isBlank()) {
-                            recordError("Блок sim_text_input «$name»: выбран триггер по клику, но не указан объект-кнопка")
-                        }
-                        if (inst.targetVar.isNotBlank() && inst.targetVar !in vars) {
-                            vars[inst.targetVar] = text
-                        }
 
-                        objects[name] = SimObject(
-                            name = name, x = x, y = y, width = w, height = h, radius = rad,
-                            color = col, textColor = textCol, label = text, fontSize = size, bold = false,
-                            isTextInput = true, multiline = inst.multiline, placeholder = placeholder, targetVar = inst.targetVar,
-                            inputTrigger = trigger, inputButton = btnTarget,
-                            tags = inst.tags, zOrder = inst.zOrder,
-                            tapScriptId = existing?.tapScriptId,
-                            holdScriptId = existing?.holdScriptId,
-                            collisionScriptId = existing?.collisionScriptId,
-                            collisionEndScriptId = existing?.collisionEndScriptId,
-                            physicsBody = existing?.physicsBody,
-                            hitbox = existing?.hitbox ?: Hitbox()
-                        )
-                        deletedObjects.remove(name)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.addAll(setOf("x", "y", "width", "height", "radius", "label", "fontSize", "color", "textColor", "isTextInput", "multiline", "placeholder", "targetVar", "inputTrigger", "inputButton", "hitbox"))
-                        log += "  Поле ввода «$name» [переменная: {${inst.targetVar.ifBlank { "не указана" }}}]: \"$text\""
-                        onUpdate?.invoke()
-                    } else {
-                        recordError("Блок sim_text_input: не указано имя поля ввода")
-                    }
-                    pc++
-                }
 
-                is CompiledBlock.SimClearFocus -> {
-                    clearFocusRef[0]++
-                    log += "  Снят фокус с поля ввода"
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimMove -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_move")
-                    val mode = inst.mode
-                    val dx = inst.xExpr.evalFloat(vars, evalScope, 0f)
-                    val dy = inst.yExpr.evalFloat(vars, evalScope, 0f)
 
-                    targets.forEach { (name, obj) ->
-                        val nx = if (mode == "step") obj.x + dx else dx
-                        val ny = if (mode == "step") obj.y + dy else dy
-                        objects[name] = obj.copy(x = nx, y = ny)
-                        val mSet = modifiedFields.getOrPut(name) { mutableSetOf() }
-                        mSet.add("x")
-                        mSet.add("y")
-                    }
-                    log += "  «$target» move ($mode: $dx, $dy)"
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimResize -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_resize")
-                    val w = inst.widthExpr.evalFloat(vars, evalScope, 100f).coerceAtLeast(1f)
-                    val h = inst.heightExpr.evalFloat(vars, evalScope, 60f).coerceAtLeast(1f)
-                    targets.forEach { (name, obj) ->
-                        objects[name] = obj.copy(width = w, height = h)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.addAll(setOf("width", "height"))
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimColor -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_color")
-                    val col = parseColor(inst.colorExpr.evalString(vars, evalScope))
-                    targets.forEach { (name, obj) ->
-                        objects[name] = obj.copy(color = col)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("color")
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimUpdateText -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_update_text")
-                    val text = inst.textExpr.evalString(vars, evalScope)
-                    targets.forEach { (name, obj) ->
-                        objects[name] = obj.copy(label = text)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("label")
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimRotate -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_rotate")
-                    val angle = inst.angleExpr.evalFloat(vars, evalScope, 0f)
-                    targets.forEach { (name, obj) ->
-                        val nr = if (inst.mode == "step") obj.rotation + angle else angle
-                        objects[name] = obj.copy(rotation = nr % 360f)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("rotation")
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimHide -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_hide")
-                    targets.forEach { (name, obj) ->
-                        objects[name] = obj.copy(visible = false)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("visible")
-                    }
-                    joysticks[target]?.let { joysticks[target] = it.copy(visible = false) }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimShow -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_show")
-                    targets.forEach { (name, obj) ->
-                        objects[name] = obj.copy(visible = true)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("visible")
-                    }
-                    joysticks[target]?.let { joysticks[target] = it.copy(visible = true) }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimAlpha -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_alpha")
-                    val rawAlpha = inst.alphaExpr.evalFloat(vars, evalScope, 1f)
-                    val alphaVal = if (rawAlpha > 1.0f && rawAlpha <= 100f) (rawAlpha / 100f).coerceIn(0f, 1f) else rawAlpha.coerceIn(0f, 1f)
-                    targets.forEach { (name, obj) ->
-                        objects[name] = obj.copy(alpha = alphaVal, spriteAlpha = alphaVal)
-                        val mSet = modifiedFields.getOrPut(name) { mutableSetOf() }
-                        mSet.add("alpha")
-                        mSet.add("spriteAlpha")
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimTouchDisable -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_touch_disable")
-                    targets.forEach { (name, obj) ->
-                        objects[name] = obj.copy(touchEnabled = false)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("touchEnabled")
-                        log += "  Касания запрещены для «$name»"
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimTouchEnable -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_touch_enable")
-                    targets.forEach { (name, obj) ->
-                        objects[name] = obj.copy(touchEnabled = true)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("touchEnabled")
-                        log += "  Касания разрешены для «$name»"
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimDelete -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_delete")
-                    targets.forEach { (name, _) -> objects.remove(name); deletedObjects += name }
-                    if (joysticks.containsKey(target)) { joysticks.remove(target); deletedJoysticks += target }
-                    pc++
-                }
 
-                is CompiledBlock.SimModify -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_modify")
-                    targets.forEach { (name, obj) ->
-                        var modified = obj
-                        val mSet = modifiedFields.getOrPut(name) { mutableSetOf() }
-                        for ((propName, propExpr) in inst.props) {
-                            mSet.add(propName)
-                            val resolved = propExpr.evalString(vars, evalScope)
-                            modified = when (propName) {
-                                "x" -> modified.copy(x = propExpr.evalFloat(vars, evalScope, modified.x))
-                                "y" -> modified.copy(y = propExpr.evalFloat(vars, evalScope, modified.y))
-                                "width" -> modified.copy(width = propExpr.evalFloat(vars, evalScope, modified.width).coerceAtLeast(1f))
-                                "height" -> modified.copy(height = propExpr.evalFloat(vars, evalScope, modified.height).coerceAtLeast(1f))
-                                "radius" -> modified.copy(radius = propExpr.evalFloat(vars, evalScope, modified.radius).coerceAtLeast(0f))
-                                "color" -> modified.copy(color = parseColor(resolved))
-                                "visible" -> modified.copy(visible = resolved == "true")
-                                "touchEnabled", "touch_enabled", "touchable" -> modified.copy(touchEnabled = resolved == "true")
-                                "rotation" -> modified.copy(rotation = propExpr.evalFloat(vars, evalScope, modified.rotation) % 360f)
-                                "label" -> modified.copy(label = resolved)
-                                "fontSize" -> modified.copy(fontSize = propExpr.evalFloat(vars, evalScope, modified.fontSize).coerceAtLeast(6f))
-                                "bold" -> modified.copy(bold = resolved == "true")
-                                "textColor" -> modified.copy(textColor = if (resolved.isNotBlank()) parseColor(resolved) else null)
-                                "sprite" -> modified.copy(spriteName = resolved.ifBlank { null })
-                                "spriteAlpha" -> modified.copy(spriteAlpha = propExpr.evalFloat(vars, evalScope, 1f).coerceIn(0f, 1f))
-                                "alpha", "opacity" -> {
-                                    val a = propExpr.evalFloat(vars, evalScope, 1f)
-                                    val aVal = if (a > 1f && a <= 100f) (a / 100f).coerceIn(0f, 1f) else a.coerceIn(0f, 1f)
-                                    modified.copy(alpha = aVal, spriteAlpha = aVal)
-                                }
-                                "spriteScaleX" -> modified.copy(spriteScaleX = propExpr.evalFloat(vars, evalScope, 1f))
-                                "spriteScaleY" -> modified.copy(spriteScaleY = propExpr.evalFloat(vars, evalScope, 1f))
-                                "physics_enabled" -> {
-                                    val body = modified.physicsBody ?: PhysicsBody()
-                                    modified.copy(physicsBody = body.copy(enabled = resolved == "true"))
-                                }
-                                "physics_static" -> {
-                                    val body = modified.physicsBody ?: PhysicsBody()
-                                    modified.copy(physicsBody = body.copy(isStatic = resolved == "true"))
-                                }
-                                "physics_gravity" -> {
-                                    val body = modified.physicsBody ?: PhysicsBody()
-                                    modified.copy(physicsBody = body.copy(gravity = propExpr.evalFloat(vars, evalScope, -9.8f)))
-                                }
-                                "physics_bounciness" -> {
-                                    val body = modified.physicsBody ?: PhysicsBody()
-                                    modified.copy(physicsBody = body.copy(bounciness = propExpr.evalFloat(vars, evalScope, 0f).coerceIn(0f, 1f)))
-                                }
-                                "physics_mass" -> {
-                                    val body = modified.physicsBody ?: PhysicsBody()
-                                    modified.copy(physicsBody = body.copy(mass = propExpr.evalFloat(vars, evalScope, 1f).coerceAtLeast(0.01f)))
-                                }
-                                "physics_vx" -> {
-                                    val body = modified.physicsBody ?: PhysicsBody()
-                                    modified.copy(physicsBody = body.copy(velocityX = propExpr.evalFloat(vars, evalScope, 0f)))
-                                }
-                                "physics_vy" -> {
-                                    val body = modified.physicsBody ?: PhysicsBody()
-                                    modified.copy(physicsBody = body.copy(velocityY = propExpr.evalFloat(vars, evalScope, 0f)))
-                                }
-                                "tag", "tags" -> {
-                                    val newTags = resolved.split(",").map { it.trim().trimStart('#').trim() }.filter { it.isNotBlank() }.toSet()
-                                    if (newTags.isNotEmpty()) modified.copy(tags = modified.tags + newTags) else modified
-                                }
-                                else -> modified
-                            }
-                        }
-                        objects[name] = modified
-                    }
-                    pc++
-                }
 
-                is CompiledBlock.SimPhysics -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_physics")
-                    val g = inst.gravityExpr.evalFloat(vars, evalScope, -9.8f)
-                    val bounce = inst.bouncinessExpr.evalFloat(vars, evalScope, 0f).coerceIn(0f, 1f)
-                    val m = inst.massExpr.evalFloat(vars, evalScope, 1f).coerceAtLeast(0.01f)
-                    val vx = inst.vxExpr.evalFloat(vars, evalScope, 0f)
-                    val vy = inst.vyExpr.evalFloat(vars, evalScope, 0f)
-                    targets.forEach { (name, obj) ->
-                        objects[name] = obj.copy(physicsBody = PhysicsBody(
-                            enabled = true, gravity = g, isStatic = inst.isStatic,
-                            bounciness = bounce, mass = m, velocityX = vx, velocityY = vy
-                        ))
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("physicsBody")
-                    }
-                    pc++
-                }
 
-                is CompiledBlock.PhysicsImpulse -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "physics_impulse")
-                    val dvx = inst.vxExpr.evalFloat(vars, evalScope, 0f)
-                    val dvy = inst.vyExpr.evalFloat(vars, evalScope, 0f)
-                    targets.forEach { (name, obj) ->
-                        val body = obj.physicsBody ?: return@forEach
-                        if (body.isStatic) return@forEach
-                        objects[name] = obj.copy(physicsBody = body.copy(
-                            velocityX = body.velocityX + dvx,
-                            velocityY = body.velocityY + dvy
-                        ))
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("physicsBody")
-                    }
-                    pc++
-                }
 
-                is CompiledBlock.PhysicsMove -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "physics_move")
-                    val speed = inst.speedExpr.evalFloat(vars, evalScope, 0f)
-                    val turn = inst.turnExpr.evalFloat(vars, evalScope, 0f)
-                    val friction = inst.frictionExpr.evalFloat(vars, evalScope, 0.9f).coerceIn(0f, 1f)
-                    targets.forEach { (name, obj) ->
-                        val body = obj.physicsBody ?: return@forEach
-                        if (body.isStatic) return@forEach
-                        val newRot = (obj.rotation + turn) % 360f
-                        val rad = Math.toRadians(newRot.toDouble())
-                        val dirX = kotlin.math.sin(rad).toFloat()
-                        val dirY = kotlin.math.cos(rad).toFloat()
-                        val newVx = (body.velocityX + dirX * speed) * friction
-                        val newVy = (body.velocityY + dirY * speed) * friction
-                        objects[name] = obj.copy(
-                            rotation = newRot,
-                            physicsBody = body.copy(velocityX = newVx, velocityY = newVy)
-                        )
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.addAll(setOf("rotation", "physicsBody"))
-                    }
-                    pc++
-                }
 
-                is CompiledBlock.SimHitbox -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_hitbox")
-                    val ptsStr = inst.pointsExpr.evalString(vars, evalScope)
-                    val pts = parseHitboxPoints(ptsStr)
-                    val hbType = if (inst.type.equals("manual", ignoreCase = true) || pts.isNotEmpty()) HitboxType.MANUAL else HitboxType.AUTO
-                    targets.forEach { (name, obj) ->
-                        objects[name] = obj.copy(hitbox = Hitbox(type = hbType, points = pts))
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("hitbox")
-                    }
-                    pc++
-                }
 
-                is CompiledBlock.SimBgColor -> {
-                    val colStr = inst.colorExpr.evalString(vars, evalScope)
-                    val col = parseColor(colStr.ifBlank { "#0F172A" })
-                    backgroundColorRef[0] = col
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimLayer -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_layer")
-                    val layer = inst.layerExpr.evalFloat(vars, evalScope, 0f).toInt()
-                    targets.forEach { (name, obj) ->
-                        objects[name] = obj.copy(zOrder = layer)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("zOrder")
-                    }
-                    pc++
-                }
 
-                is CompiledBlock.SimNoCollision -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_no_collision")
-                    val ignore = inst.ignoreExpr.evalString(vars, evalScope).split(",").map { it.trim() }.filter { it.isNotBlank() }.toSet()
-                    targets.forEach { (name, obj) ->
-                        objects[name] = obj.copy(collisionIgnore = obj.collisionIgnore + ignore)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("collisionIgnore")
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimRestoreCollision -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "sim_restore_collision")
-                    val rawUnignore = inst.targetUnignoreExpr.evalString(vars, evalScope).trim()
-                    val toRestore = rawUnignore.split(",").map { it.trim() }.filter { it.isNotBlank() }.toSet()
-                    val isAll = toRestore.isEmpty() || toRestore.any { it.equals("all", ignoreCase = true) || it == "*" }
-                    targets.forEach { (name, obj) ->
-                        val newIgnore = if (isAll) {
-                            emptySet()
-                        } else {
-                            obj.collisionIgnore.filterNot { ignored ->
-                                toRestore.any { r ->
-                                    ignored.equals(r, ignoreCase = true) ||
-                                    (r.startsWith("#") && ignored.removePrefix("#").equals(r.removePrefix("#"), ignoreCase = true)) ||
-                                    (ignored.startsWith("#") && ignored.removePrefix("#").equals(r.removePrefix("#"), ignoreCase = true))
-                                }
-                            }.toSet()
-                        }
-                        objects[name] = obj.copy(collisionIgnore = newIgnore)
-                        modifiedFields.getOrPut(name) { mutableSetOf() }.add("collisionIgnore")
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.PhysicsToggle -> {
-                    val en = inst.enabledExpr.evalString(vars, evalScope) == "true"
-                    setPhysicsEnabled(en)
-                    pc++
-                }
 
-                is CompiledBlock.SimJoystick -> {
-                    joysticks[inst.name] = JoystickState(
-                        name = inst.name,
-                        x = inst.xExpr.evalFloat(vars, evalScope, 0f),
-                        y = inst.yExpr.evalFloat(vars, evalScope, 0f),
-                        baseRadius = inst.baseRadius,
-                        knobRadius = inst.knobRadius,
-                        baseColor = inst.baseColor,
-                        knobColor = inst.knobColor,
-                        targetObject = inst.target,
-                        speed = inst.speed,
-                        directional = inst.directional
-                    )
-                    pc++
-                }
 
-                is CompiledBlock.SetTexture -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "set_texture")
-                    val sprite = inst.spriteExpr.evalString(vars, evalScope)
-                    checkSpriteOrReport(sprite, "set_texture")
-                    val alpha = inst.alphaExpr.evalFloat(vars, evalScope, 1f).coerceIn(0f, 1f)
-                    val sx = inst.scaleXExpr.evalFloat(vars, evalScope, 1f)
-                    val sy = inst.scaleYExpr.evalFloat(vars, evalScope, 1f)
-                    val cx = inst.cropXExpr.evalFloat(vars, evalScope, 0f).toInt()
-                    val cy = inst.cropYExpr.evalFloat(vars, evalScope, 0f).toInt()
-                    val cw = inst.cropWExpr.evalFloat(vars, evalScope, 0f).toInt()
-                    val ch = inst.cropHExpr.evalFloat(vars, evalScope, 0f).toInt()
 
-                    targets.forEach { (n, obj) ->
-                        objects[n] = obj.copy(
-                            spriteName = sprite.ifBlank { null },
-                            spriteAlpha = alpha, spriteScaleX = sx, spriteScaleY = sy,
-                            spriteCropX = cx, spriteCropY = cy, spriteCropW = cw, spriteCropH = ch,
-                            animPlaying = false, animCols = 1, animRows = 1, animCurrentFrame = 0, animElapsed = 0f
-                        )
-                        modifiedFields.getOrPut(n) { mutableSetOf() }.addAll(setOf("sprite", "spriteAlpha", "spriteScaleX", "spriteScaleY", "spriteCrop", "anim"))
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                // ── Покадровая анимация ───────────────────────────────────
-                is CompiledBlock.AnimPlay -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "anim_play")
-                    val sprite = inst.spriteExpr.evalString(vars, evalScope)
-                    checkSpriteOrReport(sprite, "anim_play")
-                    val cols = inst.colsExpr.evalFloat(vars, evalScope, 4f).toInt().coerceAtLeast(1)
-                    val rows = inst.rowsExpr.evalFloat(vars, evalScope, 1f).toInt().coerceAtLeast(1)
-                    val start = inst.startFrameExpr.evalFloat(vars, evalScope, 0f).toInt().coerceAtLeast(0)
-                    val end = inst.endFrameExpr.evalFloat(vars, evalScope, 0f).toInt().coerceAtLeast(0)
-                    val fps = inst.fpsExpr.evalFloat(vars, evalScope, 12f).coerceAtLeast(0.1f)
-                    val loop = inst.loopExpr.evalString(vars, evalScope) != "false"
-                    val offX = inst.offsetXExpr.evalFloat(vars, evalScope, 0f).toInt().coerceAtLeast(0)
-                    val offY = inst.offsetYExpr.evalFloat(vars, evalScope, 0f).toInt().coerceAtLeast(0)
-                    val spX = inst.spacingXExpr.evalFloat(vars, evalScope, 0f).toInt().coerceAtLeast(0)
-                    val spY = inst.spacingYExpr.evalFloat(vars, evalScope, 0f).toInt().coerceAtLeast(0)
-                    val fw = inst.frameWExpr.evalFloat(vars, evalScope, 0f).toInt().coerceAtLeast(0)
-                    val fh = inst.frameHExpr.evalFloat(vars, evalScope, 0f).toInt().coerceAtLeast(0)
 
-                    targets.forEach { (n, obj) ->
-                        val chosenSprite = sprite.ifBlank { obj.spriteName }
-                        objects[n] = obj.copy(
-                            spriteName = chosenSprite,
-                            animCols = cols,
-                            animRows = rows,
-                            animStartFrame = start,
-                            animEndFrame = end,
-                            animFps = fps,
-                            animLoop = loop,
-                            animPlaying = true,
-                            animCurrentFrame = start,
-                            animElapsed = 0f,
-                            animOffsetX = offX,
-                            animOffsetY = offY,
-                            animSpacingX = spX,
-                            animSpacingY = spY,
-                            animFrameWidth = fw,
-                            animFrameHeight = fh
-                        )
-                        modifiedFields.getOrPut(n) { mutableSetOf() }.addAll(setOf("anim", "sprite"))
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.AnimStop -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "anim_stop")
-                    targets.forEach { (n, obj) ->
-                        objects[n] = obj.copy(animPlaying = false)
-                        modifiedFields.getOrPut(n) { mutableSetOf() }.add("anim")
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.AnimSetFrame -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val targets = getObjectsOrReport(target, "anim_set_frame")
-                    val frame = inst.frameExpr.evalFloat(vars, evalScope, 0f).toInt().coerceAtLeast(0)
-                    targets.forEach { (n, obj) ->
-                        objects[n] = obj.copy(animCurrentFrame = frame, animElapsed = 0f)
-                        modifiedFields.getOrPut(n) { mutableSetOf() }.add("anim")
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                // ── Частицы ───────────────────────────────────────────────
-                is CompiledBlock.ParticleBurst -> {
-                    val bx = inst.xExpr.evalFloat(vars, evalScope, 0f)
-                    val by = inst.yExpr.evalFloat(vars, evalScope, 0f)
-                    val count = inst.countExpr.evalFloat(vars, evalScope, 20f).toInt().coerceIn(1, ParticleSystem.MAX_PARTICLES)
-                    val cStart = parseColor(inst.colorStartExpr.evalString(vars, evalScope).ifBlank { "#FFAA00" })
-                    val cEnd = parseColor(inst.colorEndExpr.evalString(vars, evalScope).ifBlank { "#FF0000" })
-                    val spd = inst.speedExpr.evalFloat(vars, evalScope, 150f)
-                    val sStart = inst.sizeStartExpr.evalFloat(vars, evalScope, 12f)
-                    val sEnd = inst.sizeEndExpr.evalFloat(vars, evalScope, 2f)
-                    val life = inst.lifetimeExpr.evalFloat(vars, evalScope, 0.8f)
-                    val grav = inst.gravityExpr.evalFloat(vars, evalScope, -100f)
 
-                    val spawned = ParticleSystem.burst(bx, by, count, cStart, cEnd, spd, sStart, sEnd, life, grav)
-                    particles.addAll(spawned)
-                    if (particles.size > ParticleSystem.MAX_PARTICLES) {
-                        val excess = particles.size - ParticleSystem.MAX_PARTICLES
-                        particles.subList(0, excess).clear()
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.ParticleEmitterCreate -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val ex = inst.xExpr.evalFloat(vars, evalScope, 0f)
-                    val ey = inst.yExpr.evalFloat(vars, evalScope, 0f)
-                    val rate = inst.rateExpr.evalFloat(vars, evalScope, 15f).coerceAtLeast(0.1f)
-                    val count = inst.countExpr.evalFloat(vars, evalScope, 2f).toInt().coerceIn(1, ParticleSystem.MAX_PARTICLES)
-                    val spd = inst.speedExpr.evalFloat(vars, evalScope, 60f)
-                    val sStart = inst.sizeStartExpr.evalFloat(vars, evalScope, 10f)
-                    val sEnd = inst.sizeEndExpr.evalFloat(vars, evalScope, 2f)
-                    val cStart = parseColor(inst.colorStartExpr.evalString(vars, evalScope).ifBlank { "#FFAA00" })
-                    val cEnd = parseColor(inst.colorEndExpr.evalString(vars, evalScope).ifBlank { "#FF0000" })
-                    val life = inst.lifetimeExpr.evalFloat(vars, evalScope, 0.6f)
-                    val grav = inst.gravityExpr.evalFloat(vars, evalScope, 50f)
 
-                    particleEmitters[inst.name] = ParticleEmitterState(
-                        name = inst.name,
-                        targetName = target,
-                        x = ex, y = ey,
-                        rate = rate,
-                        countPerEmission = count,
-                        speed = spd,
-                        sizeStart = sStart, sizeEnd = sEnd,
-                        colorStart = cStart, colorEnd = cEnd,
-                        lifetime = life, gravity = grav,
-                        enabled = true, timer = 0f
-                    )
-                    pc++
-                }
 
-                is CompiledBlock.ParticleEmitterStop -> {
-                    if (inst.name == "all" || inst.name.isBlank()) {
-                        particleEmitters.clear()
-                    } else {
-                        particleEmitters.remove(inst.name)
-                    }
-                    pc++
-                }
 
-                // ── Визуальные эффекты ────────────────────────────────────
-                is CompiledBlock.ScreenShake -> {
-                    val intensity = inst.intensityExpr.evalFloat(vars, evalScope, 15f)
-                    val duration = inst.durationExpr.evalFloat(vars, evalScope, 0.3f)
-                    screenShakeRef[0] = ScreenShakeState(intensity = intensity, duration = duration, elapsed = 0f)
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.ScreenFlash -> {
-                    val colStr = inst.colorExpr.evalString(vars, evalScope)
-                    val col = parseColor(colStr.ifBlank { "#FFFFFF" })
-                    val duration = inst.durationExpr.evalFloat(vars, evalScope, 0.2f)
-                    screenFlashRef[0] = ScreenFlashState(color = col, duration = duration, elapsed = 0f, active = true)
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.CameraBounds -> {
-                    val minX = inst.minXExpr.evalFloat(vars, evalScope, -1000f)
-                    val maxX = inst.maxXExpr.evalFloat(vars, evalScope, 1000f)
-                    val minY = inst.minYExpr.evalFloat(vars, evalScope, -1000f)
-                    val maxY = inst.maxYExpr.evalFloat(vars, evalScope, 1000f)
-                    val existing = cameraRef[0] ?: SimCamera(name = "cam1", enabled = true)
-                    cameraRef[0] = existing.copy(
-                        boundMinX = minX, boundMaxX = maxX, boundMinY = minY, boundMaxY = maxY
-                    )
-                    cameraModifiedRef[0] = true
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.CameraZoom -> {
-                    val name = inst.nameExpr.evalString(vars, evalScope)
-                    val targetZ = inst.zoomExpr.evalFloat(vars, evalScope, 1f).coerceIn(0.05f, 20f)
-                    val sm = inst.smoothingExpr.evalFloat(vars, evalScope, 1f).coerceIn(0.01f, 1f)
-                    val existing = cameraRef[0] ?: SimCamera(name = name.ifBlank { "cam1" }, enabled = true)
-                    if (name.isBlank() || name.equals("all", ignoreCase = true) || existing.name.isBlank() || existing.name.equals(name, ignoreCase = true)) {
-                        cameraRef[0] = existing.copy(
-                            targetZoom = targetZ,
-                            zoomSmoothing = sm,
-                            zoom = if (sm >= 0.99f) targetZ else existing.zoom
-                        )
-                        cameraModifiedRef[0] = true
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
 
-                is CompiledBlock.SimCameraBlock -> {
-                    val target = inst.targetExpr.evalString(vars, evalScope)
-                    val smoothing = inst.smoothingExpr.evalFloat(vars, evalScope, 0.1f).coerceIn(0.01f, 1f)
-                    val rawUiTags = inst.uiTagsExpr.evalString(vars, evalScope)
-                    val uiTags = rawUiTags.split(",").map { it.trim().removePrefix("#") }.filter { it.isNotBlank() }.toSet()
-                    val existing = cameraRef[0]
-                    cameraRef[0] = (existing ?: SimCamera(name = inst.name)).copy(
-                        name = inst.name,
-                        enabled = inst.enabled,
-                        targetName = target,
-                        smoothing = smoothing,
-                        uiTags = uiTags
-                    )
-                    cameraModifiedRef[0] = true
-                    onUpdate?.invoke()
-                    pc++
-                }
-
-                is CompiledBlock.CameraToggle -> {
-                    val en = inst.enabledExpr.evalString(vars, evalScope) == "true"
-                    cameraRef[0]?.let {
-                        if (it.name == inst.name) {
-                            cameraRef[0] = it.copy(enabled = en)
-                            cameraModifiedRef[0] = true
-                        }
-                    }
-                    onUpdate?.invoke()
-                    pc++
-                }
-
-                is CompiledBlock.TableSet -> {
-                    val tName = inst.tableExpr.evalString(vars, evalScope).trim()
-                    val key = inst.keyExpr.evalString(vars, evalScope)
-                    val value = inst.valueExpr.evalString(vars, evalScope)
-                    if (tName.isNotBlank()) {
-                        tables.getOrPut(tName) { mutableMapOf() }[key] = value
-                        onUpdate?.invoke()
-                    }
-                    pc++
-                }
-
-                is CompiledBlock.TableGet -> {
-                    val tName = inst.tableExpr.evalString(vars, evalScope).trim()
-                    val key = inst.keyExpr.evalString(vars, evalScope)
-                    if (tName.isNotBlank() && inst.varName.isNotBlank()) {
-                        val value = tables[tName]?.get(key) ?: ""
-                        vars[inst.varName] = value
-                    }
-                    pc++
-                }
-
-                is CompiledBlock.SaveVar -> {
-                    val ctx = appContext
-                    val key = inst.keyExpr.evalString(vars, evalScope)
-                    val value = inst.valueExpr.evalString(vars, evalScope)
-                    if (ctx != null && key.isNotBlank()) {
-                        val toStore = if (inst.encrypt) {
-                            val cipherKey = SaveCrypto.getKey(ctx, projectName)
-                            if (cipherKey != null) SaveCrypto.encrypt(value, cipherKey) else value
-                        } else value
-                        ctx.getSharedPreferences("skripts_saves", Context.MODE_PRIVATE).edit().putString(key, toStore).apply()
-                    }
-                    pc++
-                }
-
-                is CompiledBlock.LoadVar -> {
-                    val ctx = appContext
-                    val key = inst.keyExpr.evalString(vars, evalScope)
-                    if (ctx != null && key.isNotBlank() && inst.varName.isNotBlank()) {
-                        val prefs = ctx.getSharedPreferences("skripts_saves", Context.MODE_PRIVATE)
-                        val raw = prefs.getString(key, null)
-                        val defaultVal = inst.defaultExpr.evalString(vars, evalScope)
-                        val value = if (raw == null) {
-                            defaultVal
-                        } else if (inst.encrypt) {
-                            val cipherKey = SaveCrypto.getKey(ctx, projectName)
-                            if (cipherKey != null) SaveCrypto.decrypt(raw, cipherKey) ?: defaultVal else raw
-                        } else raw
-                        vars[inst.varName] = value
-                    }
-                    pc++
-                }
-
-                is CompiledBlock.SaveTable -> {
-                    val ctx = appContext
-                    val key = inst.keyExpr.evalString(vars, evalScope)
-                    val tName = inst.tableExpr.evalString(vars, evalScope).trim()
-                    if (ctx != null && key.isNotBlank() && tName.isNotBlank()) {
-                        val tbl = tables[tName] ?: emptyMap<String, String>()
-                        val json = su.SkrinVex.SkriCode.data.ProjectJson.json.encodeToString(TABLE_SERIALIZER, tbl)
-                        val toStore = if (inst.encrypt) {
-                            val cipherKey = SaveCrypto.getKey(ctx, projectName)
-                            if (cipherKey != null) SaveCrypto.encrypt(json, cipherKey) else json
-                        } else json
-                        ctx.getSharedPreferences("skripts_saves", Context.MODE_PRIVATE).edit().putString("__table__$key", toStore).apply()
-                    }
-                    pc++
-                }
-
-                is CompiledBlock.LoadTable -> {
-                    val ctx = appContext
-                    val key = inst.keyExpr.evalString(vars, evalScope)
-                    val tName = inst.tableExpr.evalString(vars, evalScope).trim()
-                    if (ctx != null && key.isNotBlank() && tName.isNotBlank()) {
-                        val prefs = ctx.getSharedPreferences("skripts_saves", Context.MODE_PRIVATE)
-                        val raw = prefs.getString("__table__$key", null)
-                        if (raw != null) {
-                            val json = if (inst.encrypt) {
-                                val cipherKey = SaveCrypto.getKey(ctx, projectName)
-                                if (cipherKey != null) SaveCrypto.decrypt(raw, cipherKey) ?: "" else raw
-                            } else raw
-                            val loaded: Map<String, String> = runCatching {
-                                su.SkrinVex.SkriCode.data.ProjectJson.json.decodeFromString(TABLE_SERIALIZER, json)
-                            }.getOrDefault(emptyMap())
-                            tables.getOrPut(tName) { mutableMapOf() }.putAll(loaded)
-                            onUpdate?.invoke()
-                        }
-                    }
-                    pc++
-                }
-
-                is CompiledBlock.SoundPlay -> {
-                    val sName = inst.soundExpr.evalString(vars, evalScope)
-                    val vol = inst.volumeExpr.evalFloat(vars, evalScope, 1f).coerceIn(0f, 1f)
-                    val loop = inst.loopExpr.evalString(vars, evalScope) == "true"
-                    val rate = inst.rateExpr.evalFloat(vars, evalScope, 1f).coerceIn(0.5f, 2.0f)
-                    if (sName.isNotBlank()) soundManager?.playSound(sName, vol, loop, rate)
-                    pc++
-                }
-
-                is CompiledBlock.SoundStop -> {
-                    val sName = inst.soundExpr.evalString(vars, evalScope)
-                    if (sName.isBlank() || sName.equals("all", ignoreCase = true)) soundManager?.stopAllSounds()
-                    else soundManager?.stopSound(sName)
-                    pc++
-                }
-
-                is CompiledBlock.MusicPlay -> {
-                    val sName = inst.trackExpr.evalString(vars, evalScope)
-                    val vol = inst.volumeExpr.evalFloat(vars, evalScope, 1f).coerceIn(0f, 1f)
-                    val loop = inst.loopExpr.evalString(vars, evalScope) == "true"
-                    if (sName.isNotBlank()) soundManager?.playMusic(sName, vol, loop)
-                    pc++
-                }
-
-                is CompiledBlock.MusicPause -> { soundManager?.pauseMusic(); pc++ }
-                is CompiledBlock.MusicResume -> { soundManager?.resumeMusic(); pc++ }
-                is CompiledBlock.MusicStop -> { soundManager?.stopMusic(); pc++ }
-                is CompiledBlock.MusicVolume -> {
-                    val vol = inst.volumeExpr.evalFloat(vars, evalScope, 1f).coerceIn(0f, 1f)
-                    soundManager?.setMusicVolume(vol)
-                    pc++
-                }
 
                 is CompiledBlock.SceneSwitch -> {
                     val sName = inst.sceneExpr.evalString(vars, evalScope).trim()
@@ -2006,6 +1099,13 @@ object SimEngine {
                         }
                         pc++
                     }
+                }
+                else -> {
+                    // Инструкции без управления потоком — обработчики в Exec*.kt
+                    val handled = ctx.execObjectOp(inst) || ctx.execPhysicsOp(inst) ||
+                        ctx.execEffectOp(inst) || ctx.execDataOp(inst) || ctx.execSoundOp(inst)
+                    if (!handled) recordError("Неизвестная инструкция: ${inst::class.simpleName}")
+                    pc++
                 }
             }
         }

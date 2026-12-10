@@ -3,6 +3,7 @@ package su.SkrinVex.SkriCode.engine.ast
 import su.SkrinVex.SkriCode.engine.ExprEval
 import su.SkrinVex.SkriCode.engine.ExprScope
 import su.SkrinVex.SkriCode.engine.SaveCrypto
+import su.SkrinVex.SkriCode.engine.SimEngine
 import kotlin.math.*
 import kotlin.random.Random
 
@@ -313,7 +314,7 @@ data class BuiltinFunc(val name: String, val args: List<AstExpr>) : AstExpr {
                 val key = args.firstOrNull()?.evalString(vars, scope) ?: return "false"
                 val ctx = ExprEval.appContext
                 val exists = if (ctx != null) {
-                    ctx.getSharedPreferences("skripts_saves", android.content.Context.MODE_PRIVATE).contains(key)
+                    ctx.getSharedPreferences(SimEngine.SAVES_PREFS, android.content.Context.MODE_PRIVATE).contains(key)
                 } else false
                 exists.toString()
             }
