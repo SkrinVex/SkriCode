@@ -146,4 +146,31 @@ class EditorFlowTest {
         vm.undo() // отменяет добавление сцены, а не переключения
         assertEquals(1, vm.state.value.scenes.size)
     }
+
+    @Test
+    fun sceneSwitchInPreview_doesNotOverwriteProjectVarDefaults() {
+        val sceneA = su.SkrinVex.SkriCode.data.Scene(id = "a", name = "Меню", scripts = listOf(
+            su.SkrinVex.SkriCode.data.Script("sa", "Старт", blocks = listOf(
+                su.SkrinVex.SkriCode.data.SerializedBlock(type = "set_var", params = mapOf("name" to "score", "value" to "42")),
+                su.SkrinVex.SkriCode.data.SerializedBlock(type = "set_var", params = mapOf("name" to "tmp", "value" to "1")),
+                su.SkrinVex.SkriCode.data.SerializedBlock(type = "scene_switch", params = mapOf("scene" to "Игра"))
+            ))))
+        val sceneB = su.SkrinVex.SkriCode.data.Scene(id = "b", name = "Игра")
+        ProjectRepository.save(ctx, ScriptProject(id = "p5", name = "Сцены", scenes = listOf(sceneA, sceneB), activeSceneId = "a",
+            globalVars = listOf(su.SkrinVex.SkriCode.data.ProjectVar("score", su.SkrinVex.SkriCode.data.VarScope.GLOBAL, "0"))))
+        vm = EditorViewModel(ctx)
+        vm.loadProject("p5")
+
+        vm.runSim()
+        // После перехода значение живёт в симуляции...
+        pumpUntil { vm.simState.value?.globalVars?.get("score") == "42" && vm.simRunCount.value >= 2 }
+        assertEquals("42", vm.simState.value?.globalVars?.get("score"))
+        vm.stopPhysics()
+
+        // ...но не попадает в проект: ни в редактор, ни в файл после автосохранения
+        assertEquals(listOf("score" to "0"), vm.state.value.globalVars.map { it.name to it.value })
+        vm.addBlock("comment") // любая правка, чтобы сработало автосохранение
+        pumpUntil { ProjectRepository.load(ctx, "p5")!!.scenes.first().scripts.first().blocks.size == 4 }
+        assertEquals(listOf("score" to "0"), ProjectRepository.load(ctx, "p5")!!.globalVars.map { it.name to it.value })
+    }
 }

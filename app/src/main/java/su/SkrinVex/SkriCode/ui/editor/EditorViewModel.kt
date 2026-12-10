@@ -1083,7 +1083,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         _simState.value = SimState(globalVars = globalVars, sprites = s.sprites, projectId = s.projectId)
         _simRunCount.value++
         _simScripts = targetScene.scripts
-        _state.update { it.copy(globalVars = updatedGlobalVarDefs) }
+        // Значения переменных из прогона живут только в симуляции: начальные значения
+        // в проекте (_state.globalVars) не трогаем, иначе автосохранение запишет их в файл.
         _simJob = viewModelScope.launch {
             val result = SimEngine.run(
                 targetScene.scripts, updatedGlobalVarDefs, s.globalTables,
