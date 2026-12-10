@@ -1,0 +1,1 @@
+{"id":"legacy-1","name":"Очень старый","variables":[{"name":"score","scope":"GLOBAL","value":"3"},{"name":"tmp","scope":"LOCAL","value":"0"}],"scripts":[{"id":"s-old","name":"Главный","event":"ON_START","eventTarget":"","blocks":[{"type":"sim_create","params":{"name":"a"},"id":"b-old"}]}],"locationBlocks":[{"type":"sim_create","params":{"name":"wall"},"id":"l-old"}]}

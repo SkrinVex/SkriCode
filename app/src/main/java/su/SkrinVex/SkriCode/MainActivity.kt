@@ -23,7 +23,7 @@ import su.SkrinVex.SkriCode.ui.home.HomeScreen
 import su.SkrinVex.SkriCode.ui.home.HomeViewModel
 import su.SkrinVex.SkriCode.ui.resources.ResourcesScreen
 import su.SkrinVex.SkriCode.ui.theme.AppTheme
-import su.SkrinVex.SkriCode.ui.theme.SkriPtsTheme
+import su.SkrinVex.SkriCode.ui.theme.SkriCodeTheme
 import su.SkrinVex.SkriCode.ui.theme.ThemeManager
 
 class MainActivity : ComponentActivity() {
@@ -56,7 +56,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             var currentTheme by remember { mutableStateOf<AppTheme>(ThemeManager.getCurrentTheme()) }
             
-            SkriPtsTheme {
+            SkriCodeTheme {
                 val editorState by editorVm.state.collectAsState()
                 val simState by editorVm.simState.collectAsState()
                 val simRunCount by editorVm.simRunCount.collectAsState()

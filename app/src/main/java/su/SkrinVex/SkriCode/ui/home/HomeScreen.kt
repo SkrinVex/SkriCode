@@ -207,11 +207,9 @@ private fun ProjectCard(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(project.name, color = TextPrim, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                val scenes = project.scenes
-                val scriptCount = scenes?.sumOf { it.scripts.size } ?: (project.scripts?.size ?: 0)
-                val blockCount = scenes?.sumOf { s -> s.scripts.sumOf { it.blocks.size } }
-                    ?: (project.scripts?.sumOf { it.blocks.size } ?: 0)
-                val spriteCount = project.sprites?.size ?: 0
+                val scriptCount = project.scenes.sumOf { it.scripts.size }
+                val blockCount = project.scenes.sumOf { s -> s.scripts.sumOf { it.blocks.size } }
+                val spriteCount = project.sprites.size
                 val spriteStr = if (spriteCount > 0) " · $spriteCount сп." else ""
                 Text("$scriptCount скриптов · $blockCount блоков$spriteStr", color = TextSec, fontSize = 13.sp)
             }

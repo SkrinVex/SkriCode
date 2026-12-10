@@ -12,6 +12,7 @@ import javax.crypto.spec.SecretKeySpec
 object SaveCrypto {
 
     private const val PREFS = "skripts_keyvault"
+    // Историческое имя «SkriPts» — НЕ переименовывать: от этой строки зависит расшифровка уже сделанных сохранений.
     private const val SALT = "SkriPts_Salt_v1"
 
     private val keyCache = ConcurrentHashMap<String, SecretKeySpec>()

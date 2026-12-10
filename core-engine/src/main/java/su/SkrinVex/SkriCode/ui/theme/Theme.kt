@@ -21,7 +21,7 @@ val Danger      = Color(0xFFEF4444)
 val TableAccent = Color(0xFF34D399)
 
 @Composable
-fun SkriPtsTheme(content: @Composable () -> Unit) {
+fun SkriCodeTheme(content: @Composable () -> Unit) {
     val colors = darkColorScheme(
         primary          = Accent,
         onPrimary        = Color.White,

@@ -1,6 +1,5 @@
 package su.SkrinVex.SkriCode.block
 
-import com.google.gson.JsonObject
 
 enum class BlockCategory(val label: String) {
     OUTPUT("Вывод"),
@@ -54,12 +53,4 @@ data class BlockDef(
     /** Добавляет/обновляет произвольный параметр (в т.ч. служебные _-ключи) */
     fun withExtraParam(key: String, value: String): BlockDef =
         copy(params = params + (key to (params[key]?.copy(value = value) ?: BlockParam(value, key))))
-
-    fun toJson(): JsonObject = JsonObject().apply {
-        addProperty("type", type)
-        addProperty("async", isAsync)
-        val p = JsonObject()
-        paramOrder.forEach { k -> p.addProperty(k, params[k]!!.value) }
-        add("params", p)
-    }
 }

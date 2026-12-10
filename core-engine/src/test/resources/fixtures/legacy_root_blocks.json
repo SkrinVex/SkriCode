@@ -1,0 +1,1 @@
+{"id":"legacy-2","name":"Самый старый","blocks":[{"type":"sim_create","params":{"name":"a"},"id":"b1"},{"type":"sim_move","params":{"name":"a"},"id":"b2"}]}

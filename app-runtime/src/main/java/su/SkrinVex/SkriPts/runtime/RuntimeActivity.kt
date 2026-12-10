@@ -20,8 +20,8 @@ import androidx.compose.ui.unit.sp
 import su.SkrinVex.SkriCode.data.*
 import su.SkrinVex.SkriCode.engine.*
 import su.SkrinVex.SkriCode.ui.sim.SimulationScreen
-import su.SkrinVex.SkriCode.ui.theme.SkriPtsTheme
-import com.google.gson.Gson
+import su.SkrinVex.SkriCode.ui.theme.SkriCodeTheme
+import su.SkrinVex.SkriCode.data.ProjectJson
 import java.io.File
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
@@ -41,7 +41,7 @@ class RuntimeActivity : ComponentActivity() {
 
         val (project, key) = loadProject() ?: run {
             setContent {
-                SkriPtsTheme {
+                SkriCodeTheme {
                     Box(
                         modifier = Modifier.fillMaxSize().background(Color(0xFF0A0E1A)),
                         contentAlignment = Alignment.Center
@@ -84,7 +84,7 @@ class RuntimeActivity : ComponentActivity() {
         vm.start(project)
 
         setContent {
-            SkriPtsTheme {
+            SkriCodeTheme {
                 val state by vm.simState.collectAsState()
                 val s = state
                 if (s == null) {
@@ -140,7 +140,7 @@ class RuntimeActivity : ComponentActivity() {
             } catch (_: Exception) {
                 // Fallback: пробуем расшифровать без ключа (незашифрованный проект)
                 val json = String(encrypted, Charsets.UTF_8)
-                val project = Gson().fromJson(json, ScriptProject::class.java)
+                val project = ProjectJson.decode(json)
                 return project to ByteArray(0)
             }
             
@@ -148,18 +148,19 @@ class RuntimeActivity : ComponentActivity() {
             val cipher = Cipher.getInstance("AES/ECB/PKCS5Padding")
             cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"))
             val json = String(cipher.doFinal(encrypted), Charsets.UTF_8)
-            val project = Gson().fromJson(json, ScriptProject::class.java)
+            val project = ProjectJson.decode(json)
             project to key
         } catch (_: Exception) {
             try {
                 val json = assets.open("project.dat").bufferedReader().readText()
-                val project = Gson().fromJson(json, ScriptProject::class.java)
+                val project = ProjectJson.decode(json)
                 project to ByteArray(0)
             } catch (_: Exception) { null }
         }
     }
 
     private companion object {
+        // Историческое имя «SkriPts» — НЕ переименовывать: от этой строки зависит ключ проекта; должна совпадать с ApkBuilder.KEY_SALT.
         private const val KEY_SALT = "SkriPts_Project_Key_v1_\$2f8xQz"
         
         private fun deriveProjectKey(projectId: String): ByteArray {

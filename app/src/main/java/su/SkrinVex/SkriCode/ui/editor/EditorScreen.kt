@@ -440,7 +440,7 @@ fun EditorScreen(vm: EditorViewModel, onBack: () -> Unit, onLandscapeNeeded: (Bo
                 mutableStateMapOf<String, Boolean>().also { map ->
                     activeBlocks.forEach { block ->
                         val c = vm.isBlockCollapsed(activeScriptId, block.id)
-                        android.util.Log.d("SkriPts", "collapsedState init block=${block.id} type=${block.type} collapsed=$c")
+                        android.util.Log.d("SkriCode", "collapsedState init block=${block.id} type=${block.type} collapsed=$c")
                         if (c) map[block.id] = true
                     }
                 }

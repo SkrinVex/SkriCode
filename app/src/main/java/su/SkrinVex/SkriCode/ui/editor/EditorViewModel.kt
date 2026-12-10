@@ -101,7 +101,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 if (_pendingCollapsedSave) {
                     _pendingCollapsedSave = false
                     val s = _state.value
-                    android.util.Log.d("SkriPts", "Saving collapsed: $_collapsedBlocks")
+                    android.util.Log.d("SkriCode", "Saving collapsed: $_collapsedBlocks")
                     saveInternal(s)
                 }
             }
@@ -114,27 +114,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         // Устанавливаем имя проекта сразу — нужно для KeyVault до запуска симуляции
         su.SkrinVex.SkriCode.engine.SimEngine.projectName = project.name
 
-        val globalVars = (project.globalVars ?: project.variables ?: emptyList()).filter { it.scope == VarScope.GLOBAL }
-        val globalTags = project.globalTags ?: emptyList()
-        val globalTables = project.globalTables ?: emptyList()
+        val globalVars = project.globalVars.filter { it.scope == VarScope.GLOBAL }
+        val globalTags = project.globalTags
+        val globalTables = project.globalTables
 
-        // Загружаем сцены (или создаём одну из legacy-данных)
-        val scenes = if (!project.scenes.isNullOrEmpty()) {
-            // У каждой сцены должен быть хотя бы один скрипт — иначе activeScriptId не определить
-            project.scenes.map { sc ->
-                if (sc.scripts.isNullOrEmpty()) sc.copy(scripts = listOf(Script(UUID.randomUUID().toString(), "Скрипт 1")))
-                else sc
-            }
-        } else {
-            val legacyScripts = if (!project.scripts.isNullOrEmpty()) project.scripts
-                else listOf(Script(UUID.randomUUID().toString(), "Скрипт 1", blocks = project.blocks ?: emptyList()))
-            listOf(su.SkrinVex.SkriCode.data.Scene(
-                id = project.activeSceneId ?: UUID.randomUUID().toString(),
-                name = "Сцена 1",
-                scripts = legacyScripts,
-                locationBlocks = project.locationBlocks ?: emptyList()
-            ))
-        }
+        // ProjectRepository.load → ProjectJson.decode → normalize() гарантирует:
+        // есть хотя бы одна сцена и у каждой сцены есть хотя бы один скрипт.
+        val scenes = project.scenes
         val activeScene = scenes.find { it.id == project.activeSceneId } ?: scenes.first()
 
         // Восстанавливаем collapsed
@@ -166,8 +152,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             globalVars = globalVars,
             globalTags = globalTags,
             globalTables = globalTables,
-            sprites = project.sprites ?: emptyList(),
-            sounds = project.sounds ?: emptyList()
+            sprites = project.sprites,
+            sounds = project.sounds
         )}
     }
 

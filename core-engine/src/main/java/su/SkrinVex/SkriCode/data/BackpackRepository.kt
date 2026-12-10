@@ -1,7 +1,6 @@
 package su.SkrinVex.SkriCode.data
 
 import android.content.Context
-import com.google.gson.Gson
 import su.SkrinVex.SkriCode.block.BlockDef
 import java.io.File
 import java.util.UUID
@@ -11,19 +10,17 @@ import java.util.UUID
  * Переживает удаление любого конкретного проекта (в т.ч. того, откуда элемент был отправлен).
  */
 object BackpackRepository {
-    private val gson = Gson()
-
     private fun file(ctx: Context) = File(ctx.filesDir, "backpack.json")
     private fun spritesDir(ctx: Context) = File(ctx.filesDir, "backpack_sprites").also { it.mkdirs() }
 
     fun load(ctx: Context): Backpack {
         val f = file(ctx)
         if (!f.exists()) return Backpack()
-        return runCatching { gson.fromJson(f.readText(), Backpack::class.java) }.getOrNull() ?: Backpack()
+        return runCatching { ProjectJson.json.decodeFromString(Backpack.serializer(), f.readText()) }.getOrNull() ?: Backpack()
     }
 
     private fun persist(ctx: Context, backpack: Backpack) {
-        file(ctx).writeText(gson.toJson(backpack))
+        file(ctx).writeText(ProjectJson.json.encodeToString(Backpack.serializer(), backpack))
     }
 
     fun addScript(ctx: Context, script: Script, name: String) {

@@ -2,9 +2,11 @@ package su.SkrinVex.SkriCode.data
 
 import android.content.Context
 import android.net.Uri
-import com.google.gson.Gson
-import com.google.gson.JsonObject
-import com.google.gson.JsonParser
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -15,59 +17,79 @@ private const val PROJECT_JSON_ENTRY = "project.json"
 private const val SPRITES_DIR = "sprites/"
 private const val SOUNDS_DIR = "sounds/"
 
+@Serializable
 data class ExportEnvelope(
     val formatVersion: Int = FORMAT_VERSION,
-    val appVersion: String = "1.3",
+    val appVersion: String = "2.3",
     val project: ScriptProject
 )
 
 object ProjectIO {
-    private val gson = Gson()
-
     fun export(ctx: Context, project: ScriptProject, uri: Uri) {
-        ctx.contentResolver.openOutputStream(uri)?.use { out ->
-            ZipOutputStream(out.buffered()).use { zip ->
-                // project.json
-                val json = gson.toJson(ExportEnvelope(project = project))
-                zip.putNextEntry(ZipEntry(PROJECT_JSON_ENTRY))
-                zip.write(json.toByteArray(Charsets.UTF_8))
+        ctx.contentResolver.openOutputStream(uri)?.use { out -> exportTo(ctx, project, out) }
+            ?: error("Не удалось открыть файл для записи")
+    }
+
+    /** Пишет архив проекта (project.json + sprites/ + sounds/) в [out]. Поток не закрывается. */
+    fun exportTo(ctx: Context, project: ScriptProject, out: java.io.OutputStream) {
+        val zip = ZipOutputStream(out.buffered())
+
+        // project.json
+        val json = ProjectJson.json.encodeToString(
+            ExportEnvelope.serializer(),
+            ExportEnvelope(project = project.copy(schemaVersion = ProjectMigrations.CURRENT_VERSION))
+        )
+        zip.putNextEntry(ZipEntry(PROJECT_JSON_ENTRY))
+        zip.write(json.toByteArray(Charsets.UTF_8))
+        zip.closeEntry()
+
+        // sprites/
+        val spritesDir = SpriteRepository.spritesDir(ctx, project.id)
+        project.sprites.orEmpty().forEach { sprite ->
+            val file = File(spritesDir, sprite.fileName)
+            if (file.exists()) {
+                zip.putNextEntry(ZipEntry("$SPRITES_DIR${sprite.fileName}"))
+                file.inputStream().use { it.copyTo(zip) }
                 zip.closeEntry()
-
-                // sprites/
-                val spritesDir = SpriteRepository.spritesDir(ctx, project.id)
-                project.sprites.orEmpty().forEach { sprite ->
-                    val file = File(spritesDir, sprite.fileName)
-                    if (file.exists()) {
-                        zip.putNextEntry(ZipEntry("$SPRITES_DIR${sprite.fileName}"))
-                        file.inputStream().use { it.copyTo(zip) }
-                        zip.closeEntry()
-                    }
-                }
-
-                // sounds/
-                val soundsDir = SoundRepository.soundsDir(ctx, project.id)
-                project.sounds.orEmpty().forEach { sound ->
-                    val file = File(soundsDir, sound.fileName)
-                    if (file.exists()) {
-                        zip.putNextEntry(ZipEntry("$SOUNDS_DIR${sound.fileName}"))
-                        file.inputStream().use { it.copyTo(zip) }
-                        zip.closeEntry()
-                    }
-                }
             }
-        } ?: error("Не удалось открыть файл для записи")
+        }
+
+        // sounds/
+        val soundsDir = SoundRepository.soundsDir(ctx, project.id)
+        project.sounds.orEmpty().forEach { sound ->
+            val file = File(soundsDir, sound.fileName)
+            if (file.exists()) {
+                zip.putNextEntry(ZipEntry("$SOUNDS_DIR${sound.fileName}"))
+                file.inputStream().use { it.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+
+        zip.finish()
+        zip.flush()
     }
 
     fun import(ctx: Context, uri: Uri): ScriptProject {
         val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw ImportException("Не удалось прочитать файл")
+        return importBytes(ctx, bytes)
+    }
 
-        // Пробуем ZIP
-        return runCatching { importZip(ctx, bytes) }
-            .getOrElse {
-                // Fallback: старый JSON формат
-                importLegacyJson(bytes)
+    /** Импорт из содержимого файла: ZIP-архив нового формата или legacy JSON. */
+    fun importBytes(ctx: Context, bytes: ByteArray): ScriptProject {
+        val isZip = bytes.size >= 4 && bytes[0] == 'P'.code.toByte() && bytes[1] == 'K'.code.toByte() &&
+            bytes[2] == 3.toByte() && bytes[3] == 4.toByte()
+        return if (isZip) {
+            try {
+                importZip(ctx, bytes)
+            } catch (e: ImportException) {
+                throw e
+            } catch (e: Exception) {
+                throw ImportException("Архив повреждён: ${e.message}")
             }
+        } else {
+            importLegacyJson(bytes) // старый формат: один JSON-файл
+        }
     }
 
     private fun importZip(ctx: Context, bytes: ByteArray): ScriptProject {
@@ -139,41 +161,38 @@ object ProjectIO {
         return target
     }
 
-    private fun importLegacyJson(bytes: ByteArray): ScriptProject {
-        val text = bytes.toString(Charsets.UTF_8)
-        val root = runCatching { JsonParser.parseString(text).asJsonObject }
-            .getOrElse { throw ImportException("Файл повреждён или имеет неверный формат") }
+    private fun importLegacyJson(bytes: ByteArray): ScriptProject =
+        parseProjectJson(bytes.toString(Charsets.UTF_8), errorPrefix = "Файл")
+
+    /**
+     * Разбирает project.json: либо конверт `{formatVersion, project}`, либо голый проект (v1).
+     * Проверяет, что ни конверт, ни схема проекта не новее, чем умеет это приложение.
+     */
+    private fun parseProjectJson(text: String, errorPrefix: String = "project.json"): ScriptProject {
+        val root = runCatching { ProjectJson.json.parseToJsonElement(text).jsonObject }
+            .getOrElse { throw ImportException("$errorPrefix повреждён или имеет неверный формат") }
 
         val projectJson: JsonObject = when {
-            root.has("project") && root.has("formatVersion") -> {
-                val ver = root.get("formatVersion").asInt
-                if (ver > FORMAT_VERSION)
-                    throw ImportException("Файл создан в более новой версии приложения (формат v$ver). Обновите SkriCode.")
-                root.getAsJsonObject("project")
+            root.containsKey("project") && root.containsKey("formatVersion") -> {
+                val ver = (root["formatVersion"] as? JsonPrimitive)?.intOrNull ?: 0
+                if (ver > FORMAT_VERSION) throw newerVersion("формат архива v$ver")
+                root["project"] as? JsonObject ?: throw ImportException("$errorPrefix: поле project повреждено")
             }
-            root.has("id") && root.has("name") -> root
+            root.containsKey("id") && root.containsKey("name") -> root
             else -> throw ImportException("Неизвестный формат файла")
         }
 
-        return runCatching { gson.fromJson(projectJson, ScriptProject::class.java) }
+        val schema = ProjectMigrations.versionOf(projectJson)
+        if (schema > ProjectMigrations.CURRENT_VERSION) throw newerVersion("схема проекта v$schema")
+
+        val project = runCatching { ProjectJson.decode(projectJson) }
             .getOrElse { throw ImportException("Не удалось разобрать данные проекта: ${it.message}") }
-            .also { if (it.id.isBlank() || it.name.isBlank()) throw ImportException("Файл проекта неполный или повреждён") }
+        if (project.id.isBlank() || project.name.isBlank()) throw ImportException("$errorPrefix неполный или повреждён")
+        return project
     }
 
-    private fun parseProjectJson(text: String): ScriptProject {
-        val root = runCatching { JsonParser.parseString(text).asJsonObject }
-            .getOrElse { throw ImportException("project.json повреждён") }
-
-        val projectJson: JsonObject = when {
-            root.has("project") && root.has("formatVersion") -> root.getAsJsonObject("project")
-            root.has("id") && root.has("name") -> root
-            else -> throw ImportException("Неизвестный формат project.json")
-        }
-
-        return runCatching { gson.fromJson(projectJson, ScriptProject::class.java) }
-            .getOrElse { throw ImportException("Не удалось разобрать project.json: ${it.message}") }
-            .also { if (it.id.isBlank() || it.name.isBlank()) throw ImportException("project.json неполный") }
-    }
+    private fun newerVersion(what: String) =
+        ImportException("Файл создан в более новой версии приложения ($what). Обновите SkriCode.")
 }
 
 class ImportException(message: String) : Exception(message)

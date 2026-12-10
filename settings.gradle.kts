@@ -22,7 +22,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SkriPts"
+rootProject.name = "SkriCode"
 include(":core-engine")
 include(":app")
 include(":app-runtime")

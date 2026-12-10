@@ -1,6 +1,7 @@
 package su.SkrinVex.SkriCode.engine
 
 import android.content.Context
+import kotlinx.serialization.builtins.serializer
 import androidx.compose.ui.graphics.Color
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -18,6 +19,11 @@ import su.SkrinVex.SkriCode.engine.compiler.BlockCompiler
 import su.SkrinVex.SkriCode.engine.compiler.CompiledBlock
 
 object SimEngine {
+
+    /** Формат сохранённой таблицы — плоский JSON-объект строка→строка (совместим с прежним Gson). */
+    private val TABLE_SERIALIZER = kotlinx.serialization.builtins.MapSerializer(
+        String.serializer(), String.serializer()
+    )
 
     var appContext: Context? = null
     var projectName: String = ""
@@ -1668,7 +1674,7 @@ object SimEngine {
                     val tName = inst.tableExpr.evalString(vars, evalScope).trim()
                     if (ctx != null && key.isNotBlank() && tName.isNotBlank()) {
                         val tbl = tables[tName] ?: emptyMap<String, String>()
-                        val json = com.google.gson.Gson().toJson(tbl)
+                        val json = su.SkrinVex.SkriCode.data.ProjectJson.json.encodeToString(TABLE_SERIALIZER, tbl)
                         val toStore = if (inst.encrypt) {
                             val cipherKey = SaveCrypto.getKey(ctx, projectName)
                             if (cipherKey != null) SaveCrypto.encrypt(json, cipherKey) else json
@@ -1691,8 +1697,7 @@ object SimEngine {
                                 if (cipherKey != null) SaveCrypto.decrypt(raw, cipherKey) ?: "" else raw
                             } else raw
                             val loaded: Map<String, String> = runCatching {
-                                val type = object : com.google.gson.reflect.TypeToken<Map<String, String>>() {}.type
-                                com.google.gson.Gson().fromJson<Map<String, String>>(json, type)
+                                su.SkrinVex.SkriCode.data.ProjectJson.json.decodeFromString(TABLE_SERIALIZER, json)
                             }.getOrDefault(emptyMap())
                             tables.getOrPut(tName) { mutableMapOf() }.putAll(loaded)
                             onUpdate?.invoke()

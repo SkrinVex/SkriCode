@@ -1,7 +1,6 @@
 package su.SkrinVex.SkriCode.build
 
 import android.content.Context
-import com.google.gson.Gson
 import su.SkrinVex.SkriCode.data.ScriptProject
 import su.SkrinVex.SkriCode.data.SoundRepository
 import su.SkrinVex.SkriCode.data.SpriteRepository
@@ -155,7 +154,7 @@ object ApkBuilder {
             // 1. Шифруем проект
             onStep(StepEncrypt)
             val aesKey = deriveProjectKey(project.id)
-            val projectJson = Gson().toJson(project)
+            val projectJson = su.SkrinVex.SkriCode.data.ProjectJson.encode(project)
             val encryptedProject = aesEncrypt(projectJson.toByteArray(Charsets.UTF_8), aesKey)
 
             // Также включаем ключ шифрования сохранений если есть
@@ -260,6 +259,7 @@ object ApkBuilder {
     // ── Шифрование ──────────────────────────────────────────────────────────
 
     // Соль захардкожена в коде — ключ не хранится в APK
+    // Историческое имя «SkriPts» — НЕ переименовывать: от этой строки зависит ключ проекта; должна совпадать с RuntimeActivity.KEY_SALT.
     private const val KEY_SALT = "SkriPts_Project_Key_v1_\$2f8xQz"
 
     private fun deriveProjectKey(projectId: String): ByteArray {

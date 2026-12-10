@@ -2,6 +2,7 @@ package su.SkrinVex.SkriCode.data
 
 import java.util.UUID
 
+@kotlinx.serialization.Serializable
 enum class BackpackItemType { SCRIPT, BLOCK, OBJECT, SCENE }
 
 /**
@@ -17,6 +18,7 @@ enum class BackpackItemType { SCRIPT, BLOCK, OBJECT, SCENE }
  * ссылающихся на картинки — файлы спрайтов при этом копируются в собственное
  * хранилище рюкзака, так что элемент остаётся самодостаточным и работает в любом другом проекте.
  */
+@kotlinx.serialization.Serializable
 data class BackpackItem(
     val id: String = UUID.randomUUID().toString(),
     val type: BackpackItemType,
@@ -28,6 +30,7 @@ data class BackpackItem(
     val sprites: List<SpriteAsset> = emptyList()
 )
 
+@kotlinx.serialization.Serializable
 data class Backpack(
     val items: List<BackpackItem> = emptyList()
 )

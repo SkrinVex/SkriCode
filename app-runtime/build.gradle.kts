@@ -4,6 +4,8 @@ plugins {
 }
 
 android {
+    // Историческое имя «SkriPts» — НЕ переименовывать: applicationId ниже — плейсхолдер,
+    // который ApkBuilder.patchManifestPackage ищет и заменяет в бинарном манифесте runtime.apk.
     namespace = "su.SkrinVex.SkriPts.runtime"
     compileSdk = 36
 
@@ -40,7 +42,6 @@ dependencies {
     implementation(libs.androidx.ui.graphics)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons)
-    implementation(libs.gson)
     implementation(libs.kotlinx.coroutines.android)
     implementation("androidx.appcompat:appcompat:1.7.0")
 }
