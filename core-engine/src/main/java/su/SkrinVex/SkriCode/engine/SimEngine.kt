@@ -3,6 +3,7 @@ package su.SkrinVex.SkriCode.engine
 import android.content.Context
 import kotlinx.serialization.builtins.serializer
 import androidx.compose.ui.graphics.Color
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -39,6 +40,7 @@ object SimEngine {
         sprites: List<SpriteAsset> = emptyList(),
         projectId: String = "",
         backgroundScope: kotlinx.coroutines.CoroutineScope? = null,
+        getLatestState: (() -> SimState)? = null,
         onUpdate: (SimState) -> Unit = {}
     ): SimState {
         val objects = mutableMapOf<String, SimObject>()
@@ -207,6 +209,16 @@ object SimEngine {
             }
         }
 
+        if (getLatestState != null && backgroundScope == null) {
+            return runOnStartLive(
+                onStartScripts, scripts, getLatestState, onUpdate,
+                SimState(objects = objects.toMap(), joysticks = joysticks.toMap(), globalVars = globalVars.toMap(),
+                    tables = globalTables.mapValues { it.value.toMap() }, log = log.toList(), errors = errors.toList(),
+                    physicsEnabled = physicsEnabled, camera = cameraRef[0], sprites = sprites, projectId = projectId,
+                    backgroundColor = backgroundColorRef[0])
+            )
+        }
+
         if (backgroundScope != null) {
             onStartScripts.forEach { launchScript(backgroundScope, it) }
         } else {
@@ -224,6 +236,49 @@ object SimEngine {
             particles = particles.toList(), particleEmitters = particleEmitters.toMap(),
             screenShake = screenShakeRef[0], screenFlash = screenFlashRef[0],
             clearFocusTrigger = clearFocusRef[0])
+    }
+
+    /**
+     * Стартовые скрипты в «живом» режиме: каждый работает поверх общего живого состояния
+     * (как скрипты касаний и столкновений), а не над собственной изолированной копией сцены.
+     * Так бесконечный таймер в стартовом скрипте не мешает физике, не откатывает изменения
+     * других скриптов, а события касаний и столкновений привязываются сразу, не дожидаясь
+     * окончания всех стартовых скриптов. Переход на другую сцену останавливает остальные.
+     */
+    private suspend fun runOnStartLive(
+        onStartScripts: List<Script>,
+        scripts: List<Script>,
+        getLatestState: () -> SimState,
+        onUpdate: (SimState) -> Unit,
+        initial: SimState
+    ): SimState {
+        val initialObjects = initial.objects.toMutableMap()
+        val initialErrors = initial.errors.toMutableList()
+        bindEventScripts(scripts, initialObjects, initialErrors, warnMissing = false)
+        onUpdate(initial.copy(objects = initialObjects, errors = initialErrors))
+
+        var switched: SimState? = null
+        coroutineScope {
+            val scope = this
+            onStartScripts.forEach { script ->
+                launch {
+                    if (switched != null) return@launch
+                    val result = runScriptOnState(
+                        script, scripts, getLatestState(), onUpdate = onUpdate,
+                        getLatestState = getLatestState, logLabel = "Скрипт «${script.name}»"
+                    )
+                    if (result.pendingSceneSwitch != null) {
+                        if (switched == null) {
+                            switched = result
+                            scope.coroutineContext.cancelChildren()
+                        }
+                    } else if (switched == null) {
+                        onUpdate(result.copy(isStopped = false))
+                    }
+                }
+            }
+        }
+        return switched ?: getLatestState()
     }
 
     fun bindEventScripts(
@@ -397,7 +452,8 @@ object SimEngine {
         onUpdate: ((SimState) -> Unit)? = null,
         collisionTarget: String = "",
         collisionSelf: String = "",
-        getLatestState: (() -> SimState)? = null
+        getLatestState: (() -> SimState)? = null,
+        logLabel: String? = null
     ): SimState {
         val objects = currentState.objects.toMutableMap()
         val joysticks = currentState.joysticks.toMutableMap()
@@ -450,6 +506,10 @@ object SimEngine {
         val deletedObjects = mutableSetOf<String>()
         val deletedJoysticks = mutableSetOf<String>()
         val modifiedFields = mutableMapOf<String, MutableSet<String>>()
+        // Объекты, известные скрипту на момент последней синхронизации с живым состоянием.
+        // Объект из этого набора, которого уже нет в живом состоянии, удалил кто-то другой —
+        // его нельзя «воскрешать». Новый объект (создан этим скриптом после синхронизации) — добавляем.
+        var syncedObjectNames: Set<String> = currentState.objects.keys
 
         fun buildMergedState(base: SimState): SimState {
             val mergedObjects = base.objects.toMutableMap()
@@ -510,7 +570,7 @@ object SimEngine {
                             inputButton = if ("inputButton" in fields) scriptObj.inputButton else liveObj.inputButton
                         )
                     }
-                } else if (name !in currentState.objects) {
+                } else if (name !in syncedObjectNames) {
                     mergedObjects[name] = scriptObj
                 }
             }
@@ -575,14 +635,39 @@ object SimEngine {
             )
         }
 
-        log += if (collisionTarget.isNotBlank()) "Коллизия -> «${script.name}» (с «$collisionTarget»)" else "Касание -> «${script.name}»"
+        // Долгий скрипт (таймер, ожидание) после каждой паузы подтягивает живое состояние.
+        // Всё, что он изменил до паузы, уже опубликовано через onUpdate, поэтому его копия
+        // объектов, переменных и таблиц заменяется живой: иначе он затёр бы своим устаревшим
+        // снимком физику, удаления и переменные, изменённые другими скриптами за время паузы.
+        val localVarNames = localVars.keys
+        val syncingLatestState: (() -> SimState)? = getLatestState?.let { latest ->
+            {
+                val live = latest()
+                if (onUpdate != null) {
+                    modifiedFields.clear()
+                    deletedObjects.forEach { objects.remove(it) }
+                    deletedObjects.clear()
+                    deletedJoysticks.forEach { joysticks.remove(it) }
+                    deletedJoysticks.clear()
+                    objects.keys.retainAll(live.objects.keys)
+                    syncedObjectNames = live.objects.keys
+                    live.globalVars.forEach { (k, v) -> if (k !in localVarNames) vars[k] = v }
+                    live.tables.forEach { (name, entries) ->
+                        if (name !in localTables) allTables[name] = entries.toMutableMap()
+                    }
+                }
+                live
+            }
+        }
+
+        log += logLabel ?: if (collisionTarget.isNotBlank()) "Коллизия -> «${script.name}» (с «$collisionTarget»)" else "Касание -> «${script.name}»"
         val continued = runScript(script.blocks.mapNotNull { it.deserialize() }, vars, objects, joysticks, allTables, log, errors, allowDelay = true,
             physicsEnabledRef = { physicsEnabled }, setPhysicsEnabled = { physicsEnabled = it },
             cameraRef = cameraRef, cameraModifiedRef = cameraModifiedRef, sceneSwitchRef = sceneSwitchRef,
             particles = particles, particleEmitters = particleEmitters,
             screenShakeRef = screenShakeRef, screenFlashRef = screenFlashRef,
             backgroundColorRef = backgroundColorRef, clearFocusRef = clearFocusRef,
-            getLatestState = getLatestState,
+            getLatestState = syncingLatestState,
             deletedObjects = deletedObjects, deletedJoysticks = deletedJoysticks,
             modifiedFields = modifiedFields,
             evalScopeIn = evalScope,

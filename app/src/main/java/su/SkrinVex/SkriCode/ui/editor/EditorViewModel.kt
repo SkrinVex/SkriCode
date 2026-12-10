@@ -692,7 +692,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
         _simJob = viewModelScope.launch {
             val result = SimEngine.run(state.scripts, state.globalVars, state.globalTables, state.locationBlocks,
-                sprites = state.sprites, projectId = projectId) { liveState ->
+                sprites = state.sprites, projectId = projectId,
+                getLatestState = { _simState.value ?: initial }) { liveState ->
                 _simState.value = liveState
             }
             val switchTarget = result.pendingSceneSwitch
@@ -837,14 +838,17 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun stopPhysics() {
+    fun stopPhysics() = stopPhysics(keepMusic = false)
+
+    /** [keepMusic] — при переходе между сценами музыка продолжает играть, как в собранном APK. */
+    private fun stopPhysics(keepMusic: Boolean) {
         _simJob?.cancel(); _simJob = null
         _runningTapJobs.values.forEach { it.cancel() }
         _runningTapJobs.clear()
         _physicsJob?.cancel(); _physicsJob = null; _activeHolds.clear(); isSimulationRunning = false
         _logWatchJob?.cancel(); _logWatchJob = null
         soundManager.stopAllSounds()
-        soundManager.stopMusic()
+        if (!keepMusic) soundManager.stopMusic()
         // Финальный flush — записываем всё что не успел debounce
         val uri = _activeLogUri
         if (uri != null) {
@@ -1071,7 +1075,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             _simState.update { it?.copy(errors = (it.errors) + "Сцена «$sceneName» не найдена", pendingSceneSwitch = null) }
             return
         }
-        stopPhysics()
+        stopPhysics(keepMusic = true)
         su.SkrinVex.SkriCode.engine.ExprEval.setOrientation(s.orientation)
         isSimulationRunning = true
         val declaredVarDefs = s.globalVars.map { v ->
@@ -1088,7 +1092,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         _simJob = viewModelScope.launch {
             val result = SimEngine.run(
                 targetScene.scripts, updatedGlobalVarDefs, s.globalTables,
-                targetScene.locationBlocks, sprites = s.sprites, projectId = s.projectId
+                targetScene.locationBlocks, sprites = s.sprites, projectId = s.projectId,
+                getLatestState = { _simState.value ?: SimState(globalVars = globalVars, sprites = s.sprites, projectId = s.projectId) }
             ) { liveState -> _simState.value = liveState }
             val nextSwitch = result.pendingSceneSwitch
             if (nextSwitch != null) switchScene(nextSwitch, result.globalVars)

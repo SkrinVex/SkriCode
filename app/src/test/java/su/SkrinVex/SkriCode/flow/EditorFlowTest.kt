@@ -173,4 +173,51 @@ class EditorFlowTest {
         pumpUntil { ProjectRepository.load(ctx, "p5")!!.scenes.first().scripts.first().blocks.size == 4 }
         assertEquals(listOf("score" to "0"), ProjectRepository.load(ctx, "p5")!!.globalVars.map { it.name to it.value })
     }
+
+    /**
+     * Бесконечный таймер в стартовом скрипте раньше «замораживал» сцену: события касаний
+     * не привязывались (скрипт никогда не завершался), а каждый шаг таймера откатывал
+     * физику и удаления других скриптов к его старому снимку.
+     */
+    @Test
+    fun endlessTimerInStartScript_keepsPhysicsTapsAndOtherScriptsLive() {
+        fun blk(type: String, vararg p: Pair<String, String>, pair: String? = null) =
+            su.SkrinVex.SkriCode.data.SerializedBlock(type = type, params = mapOf(*p), pairId = pair)
+        val start = su.SkrinVex.SkriCode.data.Script("s1", "Старт", blocks = listOf(
+            blk("sim_create", "name" to "box", "x" to "0", "y" to "0"),
+            blk("sim_physics", "name" to "box", "gravity" to "-9.8"),
+            blk("sim_create", "name" to "junk", "x" to "300", "y" to "300"),
+            blk("sim_button", "name" to "btn", "text" to "Ок", "x" to "0", "y" to "-300"),
+            blk("wait_open", "seconds" to "0.1", "count" to "0", pair = "w"),
+            blk("set_var", "name" to "ticks", "value" to "{ticks} + 1"),
+            blk("wait_close", pair = "w")
+        ))
+        val tap = su.SkrinVex.SkriCode.data.Script("s2", "Кнопка", event = su.SkrinVex.SkriCode.data.ScriptEvent.ON_TAP,
+            eventTarget = "btn", blocks = listOf(
+                blk("set_var", "name" to "score", "value" to "{score} + 10"),
+                blk("sim_delete", "name" to "junk")
+            ))
+        val scene = su.SkrinVex.SkriCode.data.Scene(id = "s", name = "Сцена", scripts = listOf(start, tap))
+        ProjectRepository.save(ctx, ScriptProject(id = "p6", name = "Таймер", scenes = listOf(scene), activeSceneId = "s",
+            globalVars = listOf(
+                su.SkrinVex.SkriCode.data.ProjectVar("score", su.SkrinVex.SkriCode.data.VarScope.GLOBAL, "0"),
+                su.SkrinVex.SkriCode.data.ProjectVar("ticks", su.SkrinVex.SkriCode.data.VarScope.GLOBAL, "0"))))
+        vm = EditorViewModel(ctx)
+        vm.loadProject("p6")
+        vm.runSim()
+
+        pumpUntil { (vm.simState.value?.globalVars?.get("ticks")?.toDoubleOrNull() ?: 0.0) >= 5 }
+        val sim = vm.simState.value!!
+        assertNotNull("кнопка не получила скрипт касания", sim.objects["btn"]?.tapScriptId)
+        assertTrue("физика откатывается таймером: y=${sim.objects["box"]?.y}", sim.objects["box"]!!.y < -20f)
+
+        vm.handleTap("btn")
+        pumpUntil { vm.simState.value?.globalVars?.get("score") == "10" }
+        val ticksAfterTap = vm.simState.value!!.globalVars["ticks"]!!.toDouble()
+        pumpUntil { vm.simState.value!!.globalVars["ticks"]!!.toDouble() >= ticksAfterTap + 3 }
+        val after = vm.simState.value!!
+        assertEquals("таймер затёр переменную другого скрипта", "10", after.globalVars["score"])
+        assertFalse("таймер «воскресил» удалённый объект", after.objects.containsKey("junk"))
+        assertTrue(after.errors.isEmpty())
+    }
 }

@@ -74,7 +74,8 @@ class RuntimeViewModel(app: Application) : AndroidViewModel(app) {
                 globalTableDefs = project.globalTables.orEmpty(),
                 locationBlocks = scene.locationBlocks,
                 sprites = project.sprites.orEmpty(),
-                projectId = project.id
+                projectId = project.id,
+                getLatestState = { _simState.value ?: SimState(sprites = project.sprites.orEmpty(), projectId = project.id) }
             ) { live -> _simState.value = live }
 
             val nextScene = result.pendingSceneSwitch
@@ -82,9 +83,10 @@ class RuntimeViewModel(app: Application) : AndroidViewModel(app) {
                 switchScene(nextScene, result.globalVars)
             } else {
                 _simState.value = result
-                startPhysicsLoop()
             }
         }
+        // Физика работает параллельно со стартовыми скриптами: в них может быть бесконечный таймер.
+        startPhysicsLoop()
     }
 
     private fun startPhysicsLoop() {
@@ -193,12 +195,14 @@ class RuntimeViewModel(app: Application) : AndroidViewModel(app) {
         _simJob = viewModelScope.launch {
             val result = SimEngine.run(
                 scene.scripts, updatedGlobalVarDefs, project.globalTables.orEmpty(),
-                scene.locationBlocks, sprites = project.sprites.orEmpty(), projectId = project.id
+                scene.locationBlocks, sprites = project.sprites.orEmpty(), projectId = project.id,
+                getLatestState = { _simState.value ?: SimState(globalVars = globalVars, sprites = project.sprites.orEmpty(), projectId = project.id) }
             ) { live -> _simState.value = live }
             val next = result.pendingSceneSwitch
             if (next != null) switchScene(next, result.globalVars)
-            else { _simState.value = result; startPhysicsLoop() }
+            else _simState.value = result
         }
+        startPhysicsLoop()
     }
 
     fun handleTextInputSubmit(objectName: String, text: String) {
