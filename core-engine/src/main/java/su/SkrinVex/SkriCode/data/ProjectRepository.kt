@@ -155,14 +155,16 @@ fun ScriptProject.normalize(): ScriptProject {
             Scene(
                 id = activeSceneId?.ifBlank { id } ?: id,
                 name = "Сцена 1",
-                scripts = scripts ?: emptyList(),
+                scripts = scripts?.takeIf { it.isNotEmpty() }
+                    ?: listOf(Script(java.util.UUID.randomUUID().toString(), "Скрипт 1", blocks = blocks ?: emptyList())),
                 locationBlocks = locationBlocks ?: emptyList()
             )
         )
     } else {
         scenes.map { sc ->
             sc.copy(
-                scripts = sc.scripts.orEmpty(),
+                scripts = sc.scripts?.takeIf { it.isNotEmpty() }
+                    ?: listOf(Script(java.util.UUID.randomUUID().toString(), "Скрипт 1")),
                 locationBlocks = sc.locationBlocks.orEmpty()
             )
         }

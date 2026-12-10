@@ -120,7 +120,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
         // Загружаем сцены (или создаём одну из legacy-данных)
         val scenes = if (!project.scenes.isNullOrEmpty()) {
-            project.scenes
+            // У каждой сцены должен быть хотя бы один скрипт — иначе activeScriptId не определить
+            project.scenes.map { sc ->
+                if (sc.scripts.isNullOrEmpty()) sc.copy(scripts = listOf(Script(UUID.randomUUID().toString(), "Скрипт 1")))
+                else sc
+            }
         } else {
             val legacyScripts = if (!project.scripts.isNullOrEmpty()) project.scripts
                 else listOf(Script(UUID.randomUUID().toString(), "Скрипт 1", blocks = project.blocks ?: emptyList()))
