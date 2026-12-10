@@ -5,6 +5,7 @@ import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -83,5 +84,66 @@ class EditorFlowTest {
 
         vm.removeBlock(vm.state.value.activeBlocks.first().id)
         assertTrue(vm.state.value.activeBlocks.isEmpty())
+    }
+
+    @Test
+    fun undoRedo_restoresBlocksVarsAndScenes() {
+        ProjectRepository.save(ctx, ScriptProject(id = "p3", name = "Отмена"))
+        vm = EditorViewModel(ctx)
+        vm.loadProject("p3")
+        pumpUntil(300) { false }
+        assertFalse(vm.canUndo.value)
+
+        vm.addBlock("sim_create")
+        pumpUntil { vm.canUndo.value }
+        Thread.sleep(700) // следующий шаг — отдельной правкой, не склеенной с предыдущей
+        vm.addVariable("score", su.SkrinVex.SkriCode.data.VarScope.GLOBAL, "1")
+        pumpUntil { vm.state.value.globalVars.isNotEmpty() }
+        Thread.sleep(700)
+        vm.addScene("Уровень 2")
+        pumpUntil { vm.state.value.scenes.size == 2 }
+
+        vm.undo()
+        assertEquals(1, vm.state.value.scenes.size)
+        assertEquals(1, vm.state.value.globalVars.size)
+        vm.undo()
+        assertTrue(vm.state.value.globalVars.isEmpty())
+        assertEquals(1, vm.state.value.activeBlocks.size)
+        vm.undo()
+        assertTrue(vm.state.value.activeBlocks.isEmpty())
+        pumpUntil(300) { false }
+        assertFalse(vm.canUndo.value)
+
+        vm.redo(); vm.redo()
+        assertEquals(1, vm.state.value.activeBlocks.size)
+        assertEquals("score", vm.state.value.globalVars.single().name)
+        pumpUntil(300) { false }
+        assertTrue(vm.canRedo.value)
+
+        // Новая правка после отмены сбрасывает redo
+        vm.addBlock("sim_move")
+        pumpUntil { !vm.canRedo.value }
+        assertFalse(vm.canRedo.value)
+
+        // История не переживает переоткрытие проекта
+        vm.loadProject("p3")
+        assertFalse(vm.canUndo.value)
+    }
+
+    @Test
+    fun selectingSceneOrScript_isNotAnUndoStep() {
+        ProjectRepository.save(ctx, ScriptProject(id = "p4", name = "Выбор"))
+        vm = EditorViewModel(ctx)
+        vm.loadProject("p4")
+        vm.addScene("Б")
+        pumpUntil { vm.canUndo.value }
+        Thread.sleep(700)
+        val first = vm.state.value.scenes.first().id
+        val second = vm.state.value.scenes.last().id
+        vm.selectScene(second)
+        vm.selectScene(first)
+        pumpUntil(300) { false }
+        vm.undo() // отменяет добавление сцены, а не переключения
+        assertEquals(1, vm.state.value.scenes.size)
     }
 }

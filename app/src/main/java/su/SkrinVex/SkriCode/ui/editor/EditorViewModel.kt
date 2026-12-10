@@ -90,9 +90,74 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     private var projectId = UUID.randomUUID().toString()
     private var isSimulationRunning = false
 
+    // --- Undo / redo ---
+    /** Редактируемое содержимое проекта; выбор сцены/скрипта и настройки сюда не входят. */
+    private data class EditorDoc(
+        val scenes: List<Scene>,
+        val globalVars: List<ProjectVar>,
+        val globalTags: List<ProjectTag>,
+        val globalTables: List<ProjectTable>
+    )
+
+    private fun EditorState.toDoc() = EditorDoc(
+        scenes = scenes.map { sc ->
+            if (sc.id == activeSceneId) sc.copy(scripts = scripts, locationBlocks = locationBlocks) else sc
+        },
+        globalVars = globalVars, globalTags = globalTags, globalTables = globalTables
+    )
+
+    private fun EditorState.withDoc(doc: EditorDoc): EditorState {
+        val scene = doc.scenes.find { it.id == activeSceneId } ?: doc.scenes.first()
+        val scriptId = activeScriptId.takeIf { id -> scene.scripts.any { it.id == id } } ?: scene.scripts.first().id
+        return copy(
+            scenes = doc.scenes, activeSceneId = scene.id,
+            scripts = scene.scripts, activeScriptId = scriptId, locationBlocks = scene.locationBlocks,
+            globalVars = doc.globalVars, globalTags = doc.globalTags, globalTables = doc.globalTables
+        )
+    }
+
+    private val history = UndoHistory<EditorDoc>()
+    private var lastDoc: EditorDoc? = null
+    private val _canUndo = MutableStateFlow(false)
+    val canUndo = _canUndo.asStateFlow()
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo = _canRedo.asStateFlow()
+
+    private fun publishHistory() {
+        _canUndo.value = history.canUndo
+        _canRedo.value = history.canRedo
+    }
+
+    private fun resetHistory(state: EditorState) {
+        history.clear(); lastDoc = state.toDoc(); publishHistory()
+    }
+
+    fun undo() = applyHistory { history.undo(it) }
+    fun redo() = applyHistory { history.redo(it) }
+
+    private fun applyHistory(step: (EditorDoc) -> EditorDoc?) {
+        if (isSimulationRunning) return
+        val current = _state.value.toDoc()
+        val target = step(current) ?: return
+        lastDoc = target // наблюдатель увидит совпадение и не запишет это как новую правку
+        _state.update { it.withDoc(target) }
+        publishHistory()
+    }
+
     init {
         viewModelScope.launch {
             _state.drop(1).debounce(500).filter { !isSimulationRunning }.collect { saveInternal(it) }
+        }
+        // Запись истории: каждое изменение содержимого (кроме прогона симуляции) — шаг отмены.
+        viewModelScope.launch {
+            _state.map { it.toDoc() }.distinctUntilChanged().collect { doc ->
+                val prev = lastDoc
+                lastDoc = doc
+                if (prev != null && prev != doc && !isSimulationRunning) {
+                    history.onChange(prev)
+                    publishHistory()
+                }
+            }
         }
         // Периодически сохраняем collapsed-состояние (не через _state чтобы не вызывать рекомпозицию)
         viewModelScope.launch {
@@ -155,6 +220,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             sprites = project.sprites,
             sounds = project.sounds
         )}
+        resetHistory(_state.value)
     }
 
     // --- Скрипты ---

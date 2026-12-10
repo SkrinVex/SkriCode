@@ -22,6 +22,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Comment
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -350,16 +352,21 @@ fun EditorScreen(vm: EditorViewModel, onBack: () -> Unit, onLandscapeNeeded: (Bo
                         }
                         Text(state.projectName, color = TextPrim, fontWeight = FontWeight.SemiBold,
                             fontSize = 16.sp, modifier = Modifier.weight(1f).padding(horizontal = 4.dp), maxLines = 1)
-                        var showSimSettings by remember { mutableStateOf(false) }
-                        IconButton(onClick = { showSimSettings = true }) {
-                            Icon(Icons.Default.Settings, "Настройки симуляции", tint = TextSec)
+                        val canUndo by vm.canUndo.collectAsState()
+                        val canRedo by vm.canRedo.collectAsState()
+                        IconButton(onClick = vm::undo, enabled = canUndo) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, "Отменить",
+                                tint = if (canUndo) TextPrim else TextSec.copy(alpha = 0.35f))
                         }
+                        IconButton(onClick = vm::redo, enabled = canRedo) {
+                            Icon(Icons.AutoMirrored.Filled.Redo, "Повторить",
+                                tint = if (canRedo) TextPrim else TextSec.copy(alpha = 0.35f))
+                        }
+                        var showSimSettings by remember { mutableStateOf(false) }
+                        var showProjectSettings by remember { mutableStateOf(false) }
+                        var showMoreMenu by remember { mutableStateOf(false) }
                         if (showSimSettings) {
                             SimSettingsDialog(onDismiss = { showSimSettings = false })
-                        }
-                        var showProjectSettings by remember { mutableStateOf(false) }
-                        IconButton(onClick = { showProjectSettings = true }) {
-                            Icon(Icons.Default.Tune, "Настройки проекта", tint = TextSec)
                         }
                         if (showProjectSettings) {
                             ProjectSettingsDialog(
@@ -377,6 +384,27 @@ fun EditorScreen(vm: EditorViewModel, onBack: () -> Unit, onLandscapeNeeded: (Bo
                         }
                         IconButton(onClick = { showBackpack = true }) {
                             Icon(Icons.Default.Backpack, "Рюкзак", tint = TextSec)
+                        }
+                        Box {
+                            IconButton(onClick = { showMoreMenu = true }) {
+                                Icon(Icons.Default.MoreVert, "Ещё", tint = TextSec)
+                            }
+                            DropdownMenu(
+                                expanded = showMoreMenu,
+                                onDismissRequest = { showMoreMenu = false },
+                                containerColor = Surface2
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Настройки проекта", color = TextPrim) },
+                                    leadingIcon = { Icon(Icons.Default.Tune, null, tint = TextSec) },
+                                    onClick = { showMoreMenu = false; showProjectSettings = true }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Настройки симуляции", color = TextPrim) },
+                                    leadingIcon = { Icon(Icons.Default.Settings, null, tint = TextSec) },
+                                    onClick = { showMoreMenu = false; showSimSettings = true }
+                                )
+                            }
                         }
                         IconButton(onClick = vm::runSim) {
                             Icon(Icons.Default.PlayArrow, "Запустить", tint = Success)
